@@ -179,11 +179,32 @@ const ignored_usages = new Set([
 let modal_return_mapping = null;
 let modal_return_element = null;
 
+const UI_PREFS_STORAGE_KEY = 'hid_remapper_ui_prefs_v1';
+const MIN_VISIBLE_LAYERS = 4;
+const ui_state = {
+    visible_layers: MIN_VISIBLE_LAYERS,
+    group_by_layer: false,
+    collapsed_groups: new Set(),
+    filter_layer: 'all',
+    search_query: '',
+    sort_key: 'custom',
+    sort_dir: 'asc',
+    dirty: false,
+    dragged_mapping: null,
+    last_moved_mapping: null,
+    last_moved_focus_selector: null,
+    auto_expand_timeout_id: null,
+};
+
 document.addEventListener("DOMContentLoaded", function () {
+    load_ui_prefs();
+
     document.getElementById("open_device").addEventListener("click", open_device);
     document.getElementById("load_from_device").addEventListener("click", load_from_device);
     document.getElementById("save_to_device").addEventListener("click", save_to_device);
     document.getElementById("add_mapping").addEventListener("click", add_mapping_onclick);
+    document.getElementById("add_first_mapping_btn").addEventListener("click", add_mapping_onclick);
+    document.getElementById("reset_filters_btn").addEventListener("click", reset_mapping_filters);
     document.getElementById("download_json").addEventListener("click", download_json);
     document.getElementById("upload_json").addEventListener("click", upload_json);
     document.getElementById("flash_firmware").addEventListener("click", flash_firmware);
@@ -214,9 +235,67 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("nav-monitor-tab").addEventListener("shown.bs.tab", monitor_tab_shown);
     document.getElementById("nav-monitor-tab").addEventListener("hide.bs.tab", monitor_tab_hide);
 
-    document.getElementById("input-column-header").addEventListener("click", sort_by(['source_port', 'source_usage', 'target_usage', 'layers']));
-    document.getElementById("output-column-header").addEventListener("click", sort_by(['target_usage', 'source_port', 'source_usage', 'layers']));
-    document.getElementById("layer-column-header").addEventListener("click", sort_by(['layers', 'source_port', 'source_usage', 'target_usage']));
+    // Organization toolbar bindings
+    document.getElementById("visible_layers_select").addEventListener("change", (e) => {
+        clear_auto_expand_notice();
+        set_visible_layers(parseInt(e.target.value, 10), { persist: true });
+    });
+    document.getElementById("settings_visible_layers_select").addEventListener("change", (e) => {
+        clear_auto_expand_notice();
+        set_visible_layers(parseInt(e.target.value, 10), { persist: true });
+    });
+    document.getElementById("group_by_layer_toggle").addEventListener("click", toggle_group_by_layer);
+    document.getElementById("expand_all_groups_btn").addEventListener("click", () => set_all_groups_collapsed(false));
+    document.getElementById("collapse_all_groups_btn").addEventListener("click", () => set_all_groups_collapsed(true));
+
+    const search_input = document.getElementById("mapping_search_input");
+    const search_clear = document.getElementById("mapping_search_clear");
+    search_input.addEventListener("input", () => {
+        ui_state.search_query = search_input.value;
+        search_clear.classList.toggle("d-none", ui_state.search_query.length === 0);
+        set_mappings_ui_state();
+    });
+    search_clear.addEventListener("click", () => {
+        search_input.value = "";
+        ui_state.search_query = "";
+        search_clear.classList.add("d-none");
+        search_input.focus();
+        set_mappings_ui_state();
+    });
+
+    document.querySelectorAll("#layer_filter_bar button[data-layer-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            ui_state.filter_layer = btn.getAttribute("data-layer-filter");
+            update_layer_filter_bar_ui();
+            set_mappings_ui_state();
+        });
+    });
+
+    document.getElementById("mapping_sort_select").addEventListener("change", (e) => {
+        const key = e.target.value;
+        if (key === 'custom') {
+            ui_state.sort_key = 'custom';
+            update_sort_controls_ui();
+        } else {
+            apply_sort(key, ui_state.sort_dir);
+        }
+    });
+    document.getElementById("mapping_sort_dir_btn").addEventListener("click", () => {
+        const next_dir = ui_state.sort_dir === 'asc' ? 'desc' : 'asc';
+        if (ui_state.sort_key === 'custom') {
+            ui_state.sort_dir = next_dir;
+            config['mappings'].reverse();
+            mark_dirty();
+            update_sort_controls_ui();
+            set_mappings_ui_state();
+        } else {
+            apply_sort(ui_state.sort_key, next_dir);
+        }
+    });
+
+    document.getElementById("input-column-header").addEventListener("click", column_header_sort_onclick('input_name'));
+    document.getElementById("output-column-header").addEventListener("click", column_header_sort_onclick('output_name'));
+    document.getElementById("layer-column-header").addEventListener("click", column_header_sort_onclick('layer'));
 
     if ("hid" in navigator) {
         navigator.hid.addEventListener('disconnect', hid_on_disconnect);
@@ -229,6 +308,9 @@ document.addEventListener("DOMContentLoaded", function () {
     target_modal = new bootstrap.Modal(document.getElementById('target_usage_modal'), {});
     setup_macros();
     setup_expressions();
+    apply_visible_layers_to_controls();
+    update_group_toggle_ui();
+    update_sort_controls_ui();
     set_ui_state();
 });
 
@@ -407,6 +489,10 @@ async function load_from_device() {
             });
         }
 
+        ui_state.sort_key = 'custom';
+        update_sort_controls_ui();
+        set_dirty(false);
+        maybe_auto_expand_layers('device config');
         set_ui_state();
         validate_ui_expressions();
     } catch (e) {
@@ -553,6 +639,7 @@ async function save_to_device() {
 
         switch (persist_config_return_code) {
             case PERSIST_CONFIG_SUCCESS:
+                set_dirty(false);
                 document.getElementById('save_to_device_checkmark').classList.remove('d-none');
                 save_to_device_checkmark_timeout_id = setTimeout(() => {
                     document.getElementById('save_to_device_checkmark').classList.add('d-none');
@@ -563,7 +650,7 @@ async function save_to_device() {
                 display_error('Configuration too big to persist.');
                 break;
             default:
-                throw new Error('Unknown PERSIST_CONFIG return code (' + return_code + ').');
+                throw new Error('Unknown PERSIST_CONFIG return code (' + persist_config_return_code + ').');
         }
     } catch (e) {
         display_error(e);
@@ -635,10 +722,53 @@ function set_config_ui_state() {
 }
 
 function set_mappings_ui_state() {
-    clear_children(document.getElementById('mappings'));
-    for (const mapping of config['mappings']) {
-        add_mapping(mapping);
+    const container = document.getElementById('mappings');
+    clear_children(container);
+
+    const total_count = config['mappings'].length;
+    const filtered_mappings = config['mappings'].filter(mapping_matches_filter);
+    const visible_count = filtered_mappings.length;
+
+    update_layer_filter_bar_ui();
+    update_mappings_summary_ui(visible_count, total_count);
+
+    const empty_state = document.getElementById('mappings_empty_state');
+    const no_matches_state = document.getElementById('mappings_no_matches_state');
+    empty_state.classList.toggle('d-none', total_count > 0);
+    no_matches_state.classList.toggle('d-none', !(total_count > 0 && visible_count === 0));
+
+    let focus_target = null;
+
+    if (ui_state.group_by_layer && total_count > 0 && visible_count > 0) {
+        const groups = build_layer_groups(filtered_mappings);
+        for (const group of groups) {
+            const is_collapsed = ui_state.collapsed_groups.has(group.key);
+            const header_el = create_layer_group_header(group, is_collapsed);
+            container.appendChild(header_el);
+
+            if (!is_collapsed) {
+                for (let idx = 0; idx < group.mappings.length; idx++) {
+                    const row = add_mapping(group.mappings[idx], group.mappings, idx);
+                    if (group.mappings[idx] === ui_state.last_moved_mapping && ui_state.last_moved_focus_selector) {
+                        focus_target = row.querySelector(ui_state.last_moved_focus_selector);
+                    }
+                }
+            }
+        }
+    } else if (visible_count > 0) {
+        for (let idx = 0; idx < filtered_mappings.length; idx++) {
+            const row = add_mapping(filtered_mappings[idx], filtered_mappings, idx);
+            if (filtered_mappings[idx] === ui_state.last_moved_mapping && ui_state.last_moved_focus_selector) {
+                focus_target = row.querySelector(ui_state.last_moved_focus_selector);
+            }
+        }
     }
+
+    if (focus_target && !focus_target.disabled) {
+        focus_target.focus({ preventScroll: true });
+    }
+    ui_state.last_moved_mapping = null;
+    ui_state.last_moved_focus_selector = null;
 }
 
 function set_macros_ui_state() {
@@ -786,11 +916,89 @@ function set_port_badge(button_element, port) {
     }
 }
 
-function add_mapping(mapping) {
+function add_mapping(mapping, scope_list = null, scope_index = 0) {
     const template = document.getElementById("mapping_template");
     const container = document.getElementById("mappings");
     const clone = template.content.cloneNode(true).firstElementChild;
-    clone.querySelector(".delete_button").addEventListener("click", delete_mapping(mapping, clone));
+    const effective_scope = scope_list || config['mappings'];
+    const effective_idx = scope_list ? scope_index : effective_scope.indexOf(mapping);
+
+    // Quick-move & delete controls
+    const move_top_btn = clone.querySelector(".move_top_btn");
+    const move_up_btn = clone.querySelector(".move_up_btn");
+    const move_down_btn = clone.querySelector(".move_down_btn");
+    const move_bottom_btn = clone.querySelector(".move_bottom_btn");
+    const at_first = effective_idx <= 0;
+    const at_last = effective_idx >= effective_scope.length - 1;
+    move_top_btn.disabled = at_first;
+    move_up_btn.disabled = at_first;
+    move_down_btn.disabled = at_last;
+    move_bottom_btn.disabled = at_last;
+
+    move_top_btn.addEventListener("click", () => move_mapping_in_scope(mapping, effective_scope, 'top', '.move_top_btn'));
+    move_up_btn.addEventListener("click", () => move_mapping_in_scope(mapping, effective_scope, 'up', '.move_up_btn'));
+    move_down_btn.addEventListener("click", () => move_mapping_in_scope(mapping, effective_scope, 'down', '.move_down_btn'));
+    move_bottom_btn.addEventListener("click", () => move_mapping_in_scope(mapping, effective_scope, 'bottom', '.move_bottom_btn'));
+    clone.querySelector(".delete_button").addEventListener("click", delete_mapping(mapping));
+
+    // Drag-and-drop initiated cleanly from drag handle
+    const drag_handle = clone.querySelector(".drag-handle");
+    drag_handle.addEventListener("pointerdown", () => {
+        clone.setAttribute("draggable", "true");
+    });
+    drag_handle.addEventListener("pointerup", () => {
+        clone.setAttribute("draggable", "false");
+    });
+    clone.addEventListener("dragstart", (e) => {
+        if (clone.getAttribute("draggable") !== "true") {
+            e.preventDefault();
+            return;
+        }
+        ui_state.dragged_mapping = mapping;
+        clone.classList.add("is-dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", String(config['mappings'].indexOf(mapping)));
+    });
+    clone.addEventListener("dragover", (e) => {
+        if (!ui_state.dragged_mapping || ui_state.dragged_mapping === mapping) {
+            return;
+        }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        const rect = clone.getBoundingClientRect();
+        const drop_before = e.clientY < rect.top + rect.height / 2;
+        clone.classList.toggle("drop-before", drop_before);
+        clone.classList.toggle("drop-after", !drop_before);
+    });
+    clone.addEventListener("dragleave", (e) => {
+        if (!clone.contains(e.relatedTarget)) {
+            clone.classList.remove("drop-before", "drop-after");
+        }
+    });
+    clone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const drop_before = clone.classList.contains("drop-before");
+        clear_all_drag_classes();
+        if (!ui_state.dragged_mapping || ui_state.dragged_mapping === mapping) {
+            return;
+        }
+        const dragged = ui_state.dragged_mapping;
+        ui_state.dragged_mapping = null;
+
+        if (ui_state.group_by_layer) {
+            const target_group = get_primary_layer_key(mapping);
+            if (get_primary_layer_key(dragged) !== target_group) {
+                reassign_mapping_primary_layer(dragged, target_group);
+            }
+        }
+        reorder_mapping_relative_to(dragged, mapping, drop_before);
+    });
+    clone.addEventListener("dragend", () => {
+        clone.setAttribute("draggable", "false");
+        ui_state.dragged_mapping = null;
+        clear_all_drag_classes();
+    });
+
     const sticky_checkbox = clone.querySelector(".sticky_checkbox");
     sticky_checkbox.checked = mapping['sticky'];
     sticky_checkbox.addEventListener("change", sticky_onclick(mapping, sticky_checkbox));
@@ -807,6 +1015,10 @@ function add_mapping(mapping) {
         const layer_checkbox = clone.querySelector(".layer_checkbox" + i);
         layer_checkbox.checked = mapping['layers'].includes(i);
         layer_checkbox.addEventListener("change", layer_checkbox_onchange(mapping, layer_checkbox, i));
+        const layer_cell = layer_checkbox.closest(".layer-cell");
+        if (layer_cell) {
+            layer_cell.classList.toggle("d-none", i >= ui_state.visible_layers);
+        }
     }
     const source_button = clone.querySelector(".source_button");
     source_button.querySelector('.button_label').innerText =
@@ -821,12 +1033,19 @@ function add_mapping(mapping) {
     target_button.title = mapping['target_usage'];
     target_button.addEventListener("click", show_usage_modal(mapping, 'target', clone));
     set_port_badge(target_button, mapping['target_port']);
+
+    if (mapping === ui_state.last_moved_mapping) {
+        clone.classList.add("row-moved-flash");
+        setTimeout(() => clone.classList.remove("row-moved-flash"), 220);
+    }
+
     container.appendChild(clone);
     set_forced_layers(mapping, clone);
     set_forced_flags(mapping, clone);
     if (modal_return_mapping === mapping) {
         modal_return_element = clone;
     }
+    return clone;
 }
 
 function download_json() {
@@ -873,6 +1092,10 @@ function file_uploaded() {
             const new_config = JSON.parse(e.target.result);
             check_json_version(new_config['version']);
             config = new_config;
+            ui_state.sort_key = 'custom';
+            update_sort_controls_ui();
+            set_dirty(true);
+            maybe_auto_expand_layers('imported JSON');
             set_ui_state();
             validate_ui_expressions();
             switch_to_mappings_tab();
@@ -1030,10 +1253,11 @@ function clear_children(element) {
     }
 }
 
-function delete_mapping(mapping, element) {
+function delete_mapping(mapping) {
     return function () {
         config['mappings'] = config['mappings'].filter(x => x !== mapping);
-        document.getElementById("mappings").removeChild(element);
+        mark_dirty();
+        set_mappings_ui_state();
     };
 }
 
@@ -1041,24 +1265,37 @@ function sticky_onclick(mapping, element) {
     return function () {
         mapping['sticky'] = element.checked;
         set_forced_layers(mapping, element.closest(".mapping_container"));
+        mark_dirty();
+        if (ui_state.group_by_layer || ui_state.filter_layer !== 'all' || ui_state.search_query.trim() !== '') {
+            set_mappings_ui_state();
+        }
     };
 }
 
 function tap_onclick(mapping, element) {
     return function () {
         mapping['tap'] = element.checked;
+        mark_dirty();
+        if (ui_state.search_query.trim() !== '') {
+            set_mappings_ui_state();
+        }
     };
 }
 
 function hold_onclick(mapping, element) {
     return function () {
         mapping['hold'] = element.checked;
+        mark_dirty();
+        if (ui_state.search_query.trim() !== '') {
+            set_mappings_ui_state();
+        }
     };
 }
 
 function scaling_onchange(mapping, element) {
     return function () {
         mapping['scaling'] = element.value === '' ? DEFAULT_SCALING : Math.round(parseFloat(element.value) * 1000);
+        mark_dirty();
     };
 }
 
@@ -1066,11 +1303,17 @@ function layer_checkbox_onchange(mapping, element, layer) {
     return function () {
         if (element.checked) {
             if (!mapping['layers'].includes(layer)) {
-                mapping['layers'].push(layer)
-                mapping['layers'].sort();
+                mapping['layers'].push(layer);
+                mapping['layers'].sort((a, b) => a - b);
             }
         } else {
             mapping['layers'] = mapping['layers'].filter((x) => x != layer);
+        }
+        mark_dirty();
+        if (ui_state.group_by_layer || ui_state.filter_layer !== 'all' || ui_state.search_query.trim() !== '') {
+            set_mappings_ui_state();
+        } else {
+            update_layer_filter_bar_ui();
         }
     };
 }
@@ -1143,6 +1386,16 @@ function show_usage_modal(mapping_, source_or_target, element_) {
 
                 if (source_or_target == "target") {
                     set_forced_layers(mapping, element.closest(".mapping_container"));
+                    const usage_int = parseInt(usage, 16);
+                    if (((usage_int & 0xFFFF0000) >>> 0) == LAYERS_USAGE_PAGE) {
+                        const target_layer = usage_int & 0xFFFF;
+                        if (target_layer < NLAYERS && target_layer >= ui_state.visible_layers) {
+                            set_visible_layers(target_layer + 1, {
+                                persist: true,
+                                autoExpandedReason: 'Layer ' + target_layer + ' selected',
+                            });
+                        }
+                    }
                 }
 
                 if (source_or_target == "source") {
@@ -1152,6 +1405,11 @@ function show_usage_modal(mapping_, source_or_target, element_) {
                 if (source_or_target == "macro_item") {
                     element.setAttribute('data-hid-usage', usage);
                     set_macros_config_from_ui_state();
+                } else {
+                    mark_dirty();
+                    if (ui_state.group_by_layer || ui_state.filter_layer !== 'all' || ui_state.search_query.trim() !== '') {
+                        set_mappings_ui_state();
+                    }
                 }
 
                 modal_.hide();
@@ -1174,6 +1432,7 @@ function show_usage_modal(mapping_, source_or_target, element_) {
                 const hub_port = parseInt(clone.value, 10)
                 set_port_badge(element, hub_port);
                 mapping[source_or_target + '_port'] = hub_port;
+                mark_dirty();
             });
         }
         modal_.show();
@@ -1181,10 +1440,16 @@ function show_usage_modal(mapping_, source_or_target, element_) {
 }
 
 function add_empty_mapping(source_usage = '0x00000000') {
+    let default_layers = [0];
+    if (ui_state.filter_layer !== 'all' && ui_state.filter_layer !== 'none') {
+        default_layers = [parseInt(ui_state.filter_layer, 10)];
+    } else if (ui_state.filter_layer === 'none') {
+        default_layers = [];
+    }
     let new_mapping = {
         'source_usage': source_usage,
         'target_usage': '0x00000000',
-        'layers': [0],
+        'layers': default_layers,
         'sticky': false,
         'tap': false,
         'hold': false,
@@ -1193,7 +1458,12 @@ function add_empty_mapping(source_usage = '0x00000000') {
         'target_port': 0,
     };
     config['mappings'].push(new_mapping);
-    add_mapping(new_mapping);
+    ui_state.collapsed_groups.delete(get_primary_layer_key(new_mapping));
+    ui_state.sort_key = 'custom';
+    ui_state.last_moved_mapping = new_mapping;
+    update_sort_controls_ui();
+    mark_dirty();
+    set_mappings_ui_state();
 }
 
 function add_mapping_onclick() {
@@ -1453,6 +1723,10 @@ function input_labels_onchange(element_id) {
 
 function load_example(n) {
     config = structuredClone(examples[n]['config']);
+    ui_state.sort_key = 'custom';
+    update_sort_controls_ui();
+    set_dirty(true);
+    maybe_auto_expand_layers('example preset');
     set_ui_state();
     validate_ui_expressions();
     switch_to_mappings_tab();
@@ -1558,18 +1832,20 @@ function set_forced_layers(mapping, mapping_container) {
     const usage_int = parseInt(mapping['target_usage'], 16);
     if (((usage_int & 0xFFFF0000) >>> 0) == LAYERS_USAGE_PAGE) {
         const layer = usage_int & 0xFFFF;
-        const layer_checkbox = mapping_container.querySelector(".layer_checkbox" + layer);
-        if (mapping['sticky']) {
-            mapping['layers'] = mapping['layers'].filter((x) => x != layer);
-            layer_checkbox.checked = false;
-        } else {
-            if (!mapping['layers'].includes(layer)) {
-                mapping['layers'].push(layer)
-                mapping['layers'].sort();
+        if (layer < NLAYERS) {
+            const layer_checkbox = mapping_container.querySelector(".layer_checkbox" + layer);
+            if (mapping['sticky']) {
+                mapping['layers'] = mapping['layers'].filter((x) => x != layer);
+                layer_checkbox.checked = false;
+            } else {
+                if (!mapping['layers'].includes(layer)) {
+                    mapping['layers'].push(layer);
+                    mapping['layers'].sort((a, b) => a - b);
+                }
+                layer_checkbox.checked = true;
             }
-            layer_checkbox.checked = true;
+            layer_checkbox.disabled = true;
         }
-        layer_checkbox.disabled = true;
     }
 }
 
@@ -1792,25 +2068,574 @@ function set_quirks_ui_state() {
     }
 }
 
-function comparison_function(fields) {
-    return (a, b) => {
-        for (const field of fields) {
-            if (a[field] < b[field]) {
-                return -1;
-            }
-            if (a[field] > b[field]) {
-                return 1;
+// --- UI Preferences (localStorage), Adjustable 4-8 Layers, Organization, Drag & Drop ---
+
+function load_ui_prefs() {
+    try {
+        const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY);
+        if (!raw) {
+            return;
+        }
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.visible_layers === 'number' && !isNaN(parsed.visible_layers)) {
+            ui_state.visible_layers = Math.min(NLAYERS, Math.max(MIN_VISIBLE_LAYERS, Math.round(parsed.visible_layers)));
+        }
+        if (typeof parsed.group_by_layer === 'boolean') {
+            ui_state.group_by_layer = parsed.group_by_layer;
+        }
+        if (Array.isArray(parsed.collapsed_groups)) {
+            ui_state.collapsed_groups = new Set(parsed.collapsed_groups.map(String));
+        }
+    } catch (_e) {
+        // Ignore storage errors in restricted environments
+    }
+}
+
+function save_ui_prefs() {
+    try {
+        window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify({
+            visible_layers: ui_state.visible_layers,
+            group_by_layer: ui_state.group_by_layer,
+            collapsed_groups: Array.from(ui_state.collapsed_groups),
+        }));
+    } catch (_e) {
+        // Ignore storage errors in restricted environments
+    }
+}
+
+function set_dirty(dirty) {
+    ui_state.dirty = dirty;
+    const notice = document.getElementById('unsaved_changes_notice');
+    if (notice) {
+        notice.classList.toggle('d-none', !dirty);
+    }
+}
+
+function mark_dirty() {
+    set_dirty(true);
+}
+
+function clear_auto_expand_notice() {
+    if (ui_state.auto_expand_timeout_id != null) {
+        clearTimeout(ui_state.auto_expand_timeout_id);
+        ui_state.auto_expand_timeout_id = null;
+    }
+    const notice = document.getElementById('auto_expand_notice');
+    if (notice) {
+        notice.classList.add('d-none');
+        notice.innerText = '';
+    }
+}
+
+function show_auto_expand_notice(count, reason) {
+    clear_auto_expand_notice();
+    const notice = document.getElementById('auto_expand_notice');
+    if (!notice) {
+        return;
+    }
+    notice.innerText = '· Expanded to ' + count + ' layers (' + reason + ')';
+    notice.classList.remove('d-none');
+    ui_state.auto_expand_timeout_id = setTimeout(() => {
+        notice.classList.add('d-none');
+        ui_state.auto_expand_timeout_id = null;
+    }, 6000);
+}
+
+function apply_visible_layers_to_controls() {
+    const count = ui_state.visible_layers;
+    const main_sel = document.getElementById('visible_layers_select');
+    const settings_sel = document.getElementById('settings_visible_layers_select');
+    if (main_sel) main_sel.value = String(count);
+    if (settings_sel) settings_sel.value = String(count);
+
+    document.querySelectorAll('.passthrough_layer_item[data-layer]').forEach((item) => {
+        const layer = parseInt(item.getAttribute('data-layer'), 10);
+        item.classList.toggle('d-none', layer >= count);
+    });
+
+    const summary = document.getElementById('visible_layers_summary');
+    if (summary) {
+        summary.innerText = 'Layers 0–' + (count - 1);
+    }
+
+    if (ui_state.filter_layer !== 'all' && ui_state.filter_layer !== 'none') {
+        const active_num = parseInt(ui_state.filter_layer, 10);
+        if (active_num >= count) {
+            ui_state.filter_layer = 'all';
+        }
+    }
+    update_layer_filter_bar_ui();
+}
+
+function set_visible_layers(count, { persist = true, autoExpandedReason = null } = {}) {
+    const clamped = Math.min(NLAYERS, Math.max(MIN_VISIBLE_LAYERS, count));
+    ui_state.visible_layers = clamped;
+    apply_visible_layers_to_controls();
+    if (persist) {
+        save_ui_prefs();
+    }
+    if (autoExpandedReason) {
+        show_auto_expand_notice(clamped, autoExpandedReason);
+    }
+    set_mappings_ui_state();
+}
+
+function compute_highest_used_layer() {
+    let highest = 0;
+    for (const mapping of config['mappings']) {
+        for (const layer of mapping['layers']) {
+            if (layer < NLAYERS && layer > highest) {
+                highest = layer;
             }
         }
-        return 0;
+        const usage_int = parseInt(mapping['target_usage'], 16);
+        if (((usage_int & 0xFFFF0000) >>> 0) == LAYERS_USAGE_PAGE) {
+            const target_layer = usage_int & 0xFFFF;
+            if (target_layer < NLAYERS && target_layer > highest) {
+                highest = target_layer;
+            }
+        }
+    }
+    return highest;
+}
+
+function maybe_auto_expand_layers(reason) {
+    const highest = compute_highest_used_layer();
+    const needed = Math.min(NLAYERS, Math.max(MIN_VISIBLE_LAYERS, highest + 1));
+    if (needed > ui_state.visible_layers) {
+        ui_state.visible_layers = needed;
+        apply_visible_layers_to_controls();
+        save_ui_prefs();
+        show_auto_expand_notice(needed, reason);
+    }
+}
+
+function update_layer_filter_bar_ui() {
+    const has_unassigned = config['mappings'].some((m) => m['layers'].length === 0);
+    if (ui_state.filter_layer === 'none' && !has_unassigned) {
+        ui_state.filter_layer = 'all';
+    }
+    document.querySelectorAll('#layer_filter_bar button[data-layer-filter]').forEach((btn) => {
+        const val = btn.getAttribute('data-layer-filter');
+        if (val === 'none') {
+            btn.classList.toggle('d-none', !has_unassigned);
+        } else if (val !== 'all') {
+            const layer_num = parseInt(val, 10);
+            btn.classList.toggle('d-none', layer_num >= ui_state.visible_layers);
+        }
+        btn.classList.toggle('active', val === ui_state.filter_layer);
+    });
+}
+
+function update_mappings_summary_ui(visible_count, total_count) {
+    const el = document.getElementById('mappings_count_text');
+    if (!el) return;
+    if (visible_count !== total_count) {
+        el.innerText = 'Showing ' + visible_count + ' of ' + total_count + ' mappings';
+    } else {
+        el.innerText = total_count + (total_count === 1 ? ' mapping' : ' mappings');
+    }
+}
+
+function update_group_toggle_ui() {
+    const btn = document.getElementById('group_by_layer_toggle');
+    if (btn) {
+        btn.setAttribute('aria-pressed', ui_state.group_by_layer ? 'true' : 'false');
+    }
+    const expand_btn = document.getElementById('expand_all_groups_btn');
+    const collapse_btn = document.getElementById('collapse_all_groups_btn');
+    if (expand_btn) expand_btn.classList.toggle('d-none', !ui_state.group_by_layer);
+    if (collapse_btn) collapse_btn.classList.toggle('d-none', !ui_state.group_by_layer);
+}
+
+function toggle_group_by_layer() {
+    ui_state.group_by_layer = !ui_state.group_by_layer;
+    update_group_toggle_ui();
+    save_ui_prefs();
+    set_mappings_ui_state();
+}
+
+function set_all_groups_collapsed(collapsed) {
+    ui_state.collapsed_groups.clear();
+    if (collapsed) {
+        for (let i = 0; i < NLAYERS; i++) {
+            ui_state.collapsed_groups.add(String(i));
+        }
+        ui_state.collapsed_groups.add('none');
+    }
+    save_ui_prefs();
+    set_mappings_ui_state();
+}
+
+function reset_mapping_filters() {
+    ui_state.filter_layer = 'all';
+    ui_state.search_query = '';
+    const search_input = document.getElementById('mapping_search_input');
+    const search_clear = document.getElementById('mapping_search_clear');
+    if (search_input) search_input.value = '';
+    if (search_clear) search_clear.classList.add('d-none');
+    update_layer_filter_bar_ui();
+    set_mappings_ui_state();
+}
+
+function get_primary_layer_key(mapping) {
+    if (!mapping['layers'] || mapping['layers'].length === 0) {
+        return 'none';
+    }
+    return String(Math.min(...mapping['layers']));
+}
+
+function mapping_matches_filter(mapping) {
+    if (ui_state.filter_layer === 'none') {
+        if (mapping['layers'].length !== 0) {
+            return false;
+        }
+    } else if (ui_state.filter_layer !== 'all') {
+        const wanted_layer = parseInt(ui_state.filter_layer, 10);
+        if (!mapping['layers'].includes(wanted_layer)) {
+            return false;
+        }
+    }
+
+    const query = ui_state.search_query.trim().toLowerCase();
+    if (query.length === 0) {
+        return true;
+    }
+
+    const source_name = ('source_name' in mapping ? mapping['source_name'] : readable_usage_name(mapping['source_usage'])).toLowerCase();
+    const target_name = readable_target_usage_name(mapping['target_usage']).toLowerCase();
+    const haystack = [
+        source_name,
+        target_name,
+        mapping['source_usage'].toLowerCase(),
+        mapping['target_usage'].toLowerCase(),
+        mapping['source_port'] > 0 ? ('port ' + mapping['source_port'] + ' p' + mapping['source_port']) : '',
+        mapping['target_port'] > 0 ? ('port ' + mapping['target_port'] + ' p' + mapping['target_port']) : '',
+        mapping['layers'].map((l) => 'layer ' + l + ' l' + l).join(' '),
+        mapping['sticky'] ? 'sticky' : '',
+        mapping['tap'] ? 'tap' : '',
+        mapping['hold'] ? 'hold' : '',
+    ].join(' ');
+
+    const tokens = query.split(/\s+/).filter(Boolean);
+    return tokens.every((token) => haystack.includes(token));
+}
+
+function build_layer_groups(filtered_mappings) {
+    const buckets = new Map();
+    const show_empty_layers = (ui_state.filter_layer === 'all' && ui_state.search_query.trim() === '');
+
+    if (show_empty_layers) {
+        for (let i = 0; i < ui_state.visible_layers; i++) {
+            buckets.set(String(i), []);
+        }
+    }
+
+    for (const mapping of filtered_mappings) {
+        const key = get_primary_layer_key(mapping);
+        if (!buckets.has(key)) {
+            buckets.set(key, []);
+        }
+        buckets.get(key).push(mapping);
+    }
+
+    const ordered_keys = Array.from(buckets.keys()).sort((a, b) => {
+        if (a === 'none') return 1;
+        if (b === 'none') return -1;
+        return parseInt(a, 10) - parseInt(b, 10);
+    });
+
+    return ordered_keys.map((key) => ({
+        key,
+        title: key === 'none' ? 'Unassigned (no layer)' : (key === '0' ? 'Layer 0 · Base' : 'Layer ' + key),
+        mappings: buckets.get(key),
+    }));
+}
+
+function create_layer_group_header(group, is_collapsed) {
+    const template = document.getElementById('layer_group_header_template');
+    const header = template.content.cloneNode(true).firstElementChild;
+    const toggle_btn = header.querySelector('.layer_group_toggle');
+    const title_el = header.querySelector('.layer_group_title');
+    const meta_el = header.querySelector('.layer_group_meta');
+    const drop_hint = header.querySelector('.layer_group_drop_hint');
+
+    title_el.innerText = group.title;
+    const count = group.mappings.length;
+    meta_el.innerText = '· ' + count + (count === 1 ? ' mapping' : ' mappings');
+    header.classList.toggle('is-collapsed', is_collapsed);
+    toggle_btn.setAttribute('aria-expanded', is_collapsed ? 'false' : 'true');
+
+    toggle_btn.addEventListener('click', () => {
+        if (ui_state.collapsed_groups.has(group.key)) {
+            ui_state.collapsed_groups.delete(group.key);
+        } else {
+            ui_state.collapsed_groups.add(group.key);
+        }
+        save_ui_prefs();
+        set_mappings_ui_state();
+    });
+
+    header.addEventListener('dragover', (e) => {
+        if (!ui_state.dragged_mapping) {
+            return;
+        }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        header.classList.add('drop-into-group');
+        drop_hint.innerText = group.key === 'none' ? 'Drop to clear layers' : 'Move to Layer ' + group.key;
+        drop_hint.classList.remove('d-none');
+    });
+
+    header.addEventListener('dragleave', (e) => {
+        if (!header.contains(e.relatedTarget)) {
+            header.classList.remove('drop-into-group');
+            drop_hint.classList.add('d-none');
+        }
+    });
+
+    header.addEventListener('drop', (e) => {
+        e.preventDefault();
+        clear_all_drag_classes();
+        const dragged = ui_state.dragged_mapping;
+        ui_state.dragged_mapping = null;
+        if (!dragged) {
+            return;
+        }
+        reassign_mapping_primary_layer(dragged, group.key);
+        ui_state.collapsed_groups.delete(group.key);
+        save_ui_prefs();
+
+        const first_in_group = group.mappings.find((m) => m !== dragged);
+        if (first_in_group) {
+            reorder_mapping_relative_to(dragged, first_in_group, true);
+        } else {
+            ui_state.sort_key = 'custom';
+            ui_state.last_moved_mapping = dragged;
+            update_sort_controls_ui();
+            mark_dirty();
+            set_mappings_ui_state();
+        }
+    });
+
+    return header;
+}
+
+function reassign_mapping_primary_layer(mapping, target_group_key) {
+    const old_primary = get_primary_layer_key(mapping);
+    if (old_primary === target_group_key) {
+        return;
+    }
+
+    if (target_group_key === 'none') {
+        mapping['layers'] = [];
+    } else {
+        const target_layer = parseInt(target_group_key, 10);
+        // Keep higher layers >= target_layer, drop any layers below target_layer so target_layer becomes primary
+        const preserved = mapping['layers'].filter((l) => l > target_layer);
+        if (!preserved.includes(target_layer)) {
+            preserved.push(target_layer);
+        }
+        preserved.sort((a, b) => a - b);
+        mapping['layers'] = preserved;
+    }
+
+    // Re-enforce layer-trigger rules if target is a layer switch
+    const usage_int = parseInt(mapping['target_usage'], 16);
+    if (((usage_int & 0xFFFF0000) >>> 0) == LAYERS_USAGE_PAGE) {
+        const forced_layer = usage_int & 0xFFFF;
+        if (forced_layer < NLAYERS) {
+            if (mapping['sticky']) {
+                mapping['layers'] = mapping['layers'].filter((x) => x != forced_layer);
+            } else if (!mapping['layers'].includes(forced_layer)) {
+                mapping['layers'].push(forced_layer);
+                mapping['layers'].sort((a, b) => a - b);
+            }
+        }
+    }
+}
+
+function clear_all_drag_classes() {
+    document.querySelectorAll('.mapping_container.is-dragging, .mapping_container.drop-before, .mapping_container.drop-after').forEach((el) => {
+        el.classList.remove('is-dragging', 'drop-before', 'drop-after');
+    });
+    document.querySelectorAll('.layer_group_header.drop-into-group').forEach((el) => {
+        el.classList.remove('drop-into-group');
+        const hint = el.querySelector('.layer_group_drop_hint');
+        if (hint) hint.classList.add('d-none');
+    });
+}
+
+function reorder_mapping_relative_to(dragged, target, insert_before, focus_selector = null) {
+    const list = config['mappings'];
+    const from_idx = list.indexOf(dragged);
+    if (from_idx === -1) return;
+
+    list.splice(from_idx, 1);
+    let to_idx = list.indexOf(target);
+    if (to_idx === -1) {
+        list.push(dragged);
+    } else {
+        if (!insert_before) {
+            to_idx += 1;
+        }
+        list.splice(to_idx, 0, dragged);
+    }
+
+    ui_state.sort_key = 'custom';
+    ui_state.last_moved_mapping = dragged;
+    ui_state.last_moved_focus_selector = focus_selector;
+    update_sort_controls_ui();
+    mark_dirty();
+    set_mappings_ui_state();
+}
+
+function move_mapping_in_scope(mapping, scope_list, direction, focus_selector) {
+    const idx = scope_list.indexOf(mapping);
+    if (idx === -1 || scope_list.length <= 1) return;
+
+    let target = null;
+    let insert_before = true;
+    if (direction === 'top' && idx > 0) {
+        target = scope_list[0];
+        insert_before = true;
+    } else if (direction === 'up' && idx > 0) {
+        target = scope_list[idx - 1];
+        insert_before = true;
+    } else if (direction === 'down' && idx < scope_list.length - 1) {
+        target = scope_list[idx + 1];
+        insert_before = false;
+    } else if (direction === 'bottom' && idx < scope_list.length - 1) {
+        target = scope_list[scope_list.length - 1];
+        insert_before = false;
+    }
+
+    if (target && target !== mapping) {
+        reorder_mapping_relative_to(mapping, target, insert_before, focus_selector);
+    }
+}
+
+const USAGE_CLASS_ORDER = {
+    'mouse': 0,
+    'gamepad': 1,
+    'keyboard': 2,
+    'media': 3,
+    'other': 4,
+    'extra': 5,
+};
+
+function get_source_usage_category_rank(usage) {
+    const label_table = usages['source_' + config['input_labels']];
+    const def = (label_table && label_table[usage]) || usages['source'][usage] || usages['source_extra'][usage];
+    if (def && def['class'] in USAGE_CLASS_ORDER) {
+        return USAGE_CLASS_ORDER[def['class']];
+    }
+    return USAGE_CLASS_ORDER['extra'];
+}
+
+function natural_compare(a, b) {
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function get_mapping_source_label(mapping) {
+    return 'source_name' in mapping ? mapping['source_name'] : readable_usage_name(mapping['source_usage']);
+}
+
+function get_mapping_target_label(mapping) {
+    return readable_target_usage_name(mapping['target_usage']);
+}
+
+function get_flags_rank(mapping) {
+    return (mapping['sticky'] ? 1 : 0) | (mapping['tap'] ? 2 : 0) | (mapping['hold'] ? 4 : 0);
+}
+
+function get_primary_layer_num(mapping) {
+    return mapping['layers'].length > 0 ? Math.min(...mapping['layers']) : 99;
+}
+
+function build_mapping_comparator(sort_key, sort_dir) {
+    const dir = sort_dir === 'desc' ? -1 : 1;
+    return (a, b) => {
+        let cmp = 0;
+        switch (sort_key) {
+            case 'layer':
+                cmp = get_primary_layer_num(a) - get_primary_layer_num(b);
+                if (cmp === 0) cmp = layer_list_to_mask(a['layers']) - layer_list_to_mask(b['layers']);
+                if (cmp === 0) cmp = natural_compare(get_mapping_source_label(a), get_mapping_source_label(b));
+                if (cmp === 0) cmp = natural_compare(get_mapping_target_label(a), get_mapping_target_label(b));
+                break;
+            case 'input_name':
+                cmp = natural_compare(get_mapping_source_label(a), get_mapping_source_label(b));
+                if (cmp === 0) cmp = a['source_port'] - b['source_port'];
+                if (cmp === 0) cmp = natural_compare(get_mapping_target_label(a), get_mapping_target_label(b));
+                if (cmp === 0) cmp = get_primary_layer_num(a) - get_primary_layer_num(b);
+                break;
+            case 'input_category':
+                cmp = get_source_usage_category_rank(a['source_usage']) - get_source_usage_category_rank(b['source_usage']);
+                if (cmp === 0) cmp = natural_compare(get_mapping_source_label(a), get_mapping_source_label(b));
+                if (cmp === 0) cmp = a['source_port'] - b['source_port'];
+                if (cmp === 0) cmp = natural_compare(get_mapping_target_label(a), get_mapping_target_label(b));
+                break;
+            case 'output_name':
+                cmp = natural_compare(get_mapping_target_label(a), get_mapping_target_label(b));
+                if (cmp === 0) cmp = a['target_port'] - b['target_port'];
+                if (cmp === 0) cmp = natural_compare(get_mapping_source_label(a), get_mapping_source_label(b));
+                if (cmp === 0) cmp = get_primary_layer_num(a) - get_primary_layer_num(b);
+                break;
+            case 'port':
+                cmp = a['source_port'] - b['source_port'];
+                if (cmp === 0) cmp = a['target_port'] - b['target_port'];
+                if (cmp === 0) cmp = natural_compare(get_mapping_source_label(a), get_mapping_source_label(b));
+                if (cmp === 0) cmp = natural_compare(get_mapping_target_label(a), get_mapping_target_label(b));
+                break;
+            case 'flags':
+                cmp = get_flags_rank(a) - get_flags_rank(b);
+                if (cmp === 0) cmp = get_primary_layer_num(a) - get_primary_layer_num(b);
+                if (cmp === 0) cmp = natural_compare(get_mapping_source_label(a), get_mapping_source_label(b));
+                break;
+        }
+        return cmp * dir;
     };
 }
 
-function sort_by(fields) {
+function update_sort_controls_ui() {
+    const sort_select = document.getElementById('mapping_sort_select');
+    if (sort_select) {
+        sort_select.value = ui_state.sort_key;
+    }
+    const dir_label = document.getElementById('mapping_sort_dir_label');
+    if (dir_label) {
+        dir_label.innerText = ui_state.sort_dir === 'desc' ? '↓ Desc' : '↑ Asc';
+    }
+    document.querySelectorAll('.col-sort-link').forEach((link) => {
+        const chevron = link.querySelector('[data-col-chevron]');
+        const col_key = chevron ? chevron.getAttribute('data-col-chevron') : null;
+        const active = col_key && col_key === ui_state.sort_key;
+        link.classList.toggle('is-sorted', Boolean(active));
+        if (chevron) {
+            chevron.innerText = active ? (ui_state.sort_dir === 'desc' ? '▼' : '▲') : '';
+        }
+    });
+}
+
+function apply_sort(sort_key, sort_dir) {
+    ui_state.sort_key = sort_key;
+    ui_state.sort_dir = sort_dir;
+    const before = config['mappings'].slice();
+    config['mappings'].sort(build_mapping_comparator(sort_key, sort_dir));
+    const changed = before.some((item, idx) => item !== config['mappings'][idx]);
+    if (changed) {
+        mark_dirty();
+    }
+    update_sort_controls_ui();
+    set_mappings_ui_state();
+}
+
+function column_header_sort_onclick(sort_key) {
     return (e) => {
         e.preventDefault();
-        config['mappings'].sort(comparison_function(fields));
-        set_mappings_ui_state();
+        const next_dir = (ui_state.sort_key === sort_key && ui_state.sort_dir === 'asc') ? 'desc' : 'asc';
+        apply_sort(sort_key, next_dir);
     };
 }
 

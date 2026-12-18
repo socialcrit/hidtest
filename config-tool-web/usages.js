@@ -57,6 +57,20 @@ const usages = {
         "0x00090011": { 'name': 'Footpedal left (Button 17)', 'class': 'mouse' },
         "0x00090012": { 'name': 'Footpedal middle (Button 18)', 'class': 'mouse' },
         "0x00090013": { 'name': 'Footpedal right (Button 19)', 'class': 'mouse' },
+        "0x00090014": { 'name': 'PowerMic Transcribe (T)', 'class': 'mouse' },
+        "0x00090015": { 'name': 'PowerMic Tab Backward (<|)', 'class': 'mouse' },
+        "0x00090016": { 'name': 'PowerMic Dictate (Record)', 'class': 'mouse' },
+        "0x00090017": { 'name': 'PowerMic Tab Forward (|>)', 'class': 'mouse' },
+        "0x00090018": { 'name': 'PowerMic Rewind (<<)', 'class': 'mouse' },
+        "0x00090019": { 'name': 'PowerMic Fast Forward (>>)', 'class': 'mouse' },
+        "0x0009001a": { 'name': 'PowerMic Stop / Play', 'class': 'mouse' },
+        "0x0009001b": { 'name': 'PowerMic Custom Left (L Dot)', 'class': 'mouse' },
+        "0x0009001c": { 'name': 'PowerMic Enter / Select (Check)', 'class': 'mouse' },
+        "0x0009001d": { 'name': 'PowerMic Custom Right (R Dot)', 'class': 'mouse' },
+        "0x0009001e": { 'name': 'PowerMic Button 11 (L Mouse / Trigger)', 'class': 'mouse' },
+        "0x0009001f": { 'name': 'PowerMic Button 12 (R Mouse)', 'class': 'mouse' },
+        "0x00090020": { 'name': 'PowerMic Button 13', 'class': 'mouse' },
+        "0x00090021": { 'name': 'PowerMic Button 14', 'class': 'mouse' },
     },
     'source': {
         "0x000700e0": { 'name': 'Left Control', 'class': 'keyboard' },
@@ -272,6 +286,7 @@ const usages = {
         "0xfff4001b": { 'name': 'GPIO 27', 'class': 'other' },
         "0xfff4001c": { 'name': 'GPIO 28', 'class': 'other' },
         "0xfff4001d": { 'name': 'GPIO 29', 'class': 'other' },
+        "0x0008004b": { 'name': 'PowerMic Record LED', 'class': 'other' },
     },
     0: {
         "0x00090001": { 'name': 'Left button', 'class': 'mouse' },
@@ -285,6 +300,20 @@ const usages = {
         "0x00090011": { 'name': 'Footpedal left (Button 17)', 'class': 'mouse' },
         "0x00090012": { 'name': 'Footpedal middle (Button 18)', 'class': 'mouse' },
         "0x00090013": { 'name': 'Footpedal right (Button 19)', 'class': 'mouse' },
+        "0x00090014": { 'name': 'PowerMic Transcribe (T)', 'class': 'mouse' },
+        "0x00090015": { 'name': 'PowerMic Tab Backward (<|)', 'class': 'mouse' },
+        "0x00090016": { 'name': 'PowerMic Dictate (Record)', 'class': 'mouse' },
+        "0x00090017": { 'name': 'PowerMic Tab Forward (|>)', 'class': 'mouse' },
+        "0x00090018": { 'name': 'PowerMic Rewind (<<)', 'class': 'mouse' },
+        "0x00090019": { 'name': 'PowerMic Fast Forward (>>)', 'class': 'mouse' },
+        "0x0009001a": { 'name': 'PowerMic Stop / Play', 'class': 'mouse' },
+        "0x0009001b": { 'name': 'PowerMic Custom Left (L Dot)', 'class': 'mouse' },
+        "0x0009001c": { 'name': 'PowerMic Enter / Select (Check)', 'class': 'mouse' },
+        "0x0009001d": { 'name': 'PowerMic Custom Right (R Dot)', 'class': 'mouse' },
+        "0x0009001e": { 'name': 'PowerMic Button 11 (L Mouse / Trigger)', 'class': 'mouse' },
+        "0x0009001f": { 'name': 'PowerMic Button 12 (R Mouse)', 'class': 'mouse' },
+        "0x00090020": { 'name': 'PowerMic Button 13', 'class': 'mouse' },
+        "0x00090021": { 'name': 'PowerMic Button 14', 'class': 'mouse' },
         "0x00010030": { 'name': 'Cursor X', 'class': 'mouse' },
         "0x00010031": { 'name': 'Cursor Y', 'class': 'mouse' },
         "0x00010038": { 'name': 'V scroll', 'class': 'mouse' },
@@ -644,6 +673,7 @@ const common_target_usages = {
     "0xfff60003": { 'name': 'Analog 3', 'class': 'other' },
     "0xfff60004": { 'name': 'Analog 4', 'class': 'other' },
     "0xfff60005": { 'name': 'Analog 5', 'class': 'other' },
+    "0xfff70001": { 'name': 'Open Web Config Mode', 'class': 'other' },
 }
 
 Object.assign(usages[0], common_target_usages);
@@ -652,5 +682,7 @@ Object.assign(usages[3], common_target_usages);
 Object.assign(usages[4], common_target_usages);
 Object.assign(usages[5], common_target_usages);
 usages[1] = usages[0]; // absolute mouse & keyboard is the same as regular mouse & keyboard
+usages[6] = usages[0]; // Nuance PowerMic II + mouse & keyboard (with Web Config)
+usages[7] = usages[0]; // Nuance PowerMic II Strict (No Web Config)
 
 export default usages;

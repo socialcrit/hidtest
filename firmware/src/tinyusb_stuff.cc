@@ -24,8 +24,10 @@
  *
  */
 
+#include <cstring>
 #include <tusb.h>
 
+#include "activity_led.h"
 #include "config.h"
 #include "globals.h"
 #include "our_descriptor.h"
@@ -37,15 +39,17 @@
 #define USB_PID 0x00FF
 
 enum {
-    ITF_NUM_PEDAL = 0,   // Interface 0: VEC Foot Pedal (no Report ID)
+    ITF_NUM_PEDAL = 0,   // Interface 0: VEC Foot Pedal or PowerMic II (no Report ID)
     ITF_NUM_HID,         // Interface 1: Keyboard / Mouse
-    ITF_NUM_CONFIG,      // Interface 2: Web Config (0xFF00)
+    ITF_NUM_CONFIG,      // Interface 2: Web Config (0xFF00) - omitted in Strict Mode 7
     ITF_NUM_TOTAL
 };
 
 #define EPNUM_PEDAL   0x81
 #define EPNUM_HID     0x82
 #define EPNUM_CONFIG  0x83
+
+static uint8_t powermic_feature_report[39] = { 0 };
 
 tusb_desc_device_t desc_device = {
     .bLength = sizeof(tusb_desc_device_t),
@@ -70,14 +74,14 @@ tusb_desc_device_t desc_device = {
 const uint8_t configuration_descriptor0[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[0].descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[0].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
     TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 const uint8_t configuration_descriptor1[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[1].descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[1].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
     TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
@@ -109,6 +113,21 @@ const uint8_t configuration_descriptor5[] = {
     TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
+// Mode 6: Nuance PowerMic II + Strict Keyboard/Mouse + Web Config (3 interfaces)
+const uint8_t configuration_descriptor6[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[6].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+};
+
+// Mode 7: Strict Nuance PowerMic II + Strict Keyboard/Mouse ONLY (2 interfaces, NO Web Config)
+const uint8_t configuration_descriptor7[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[7].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+};
+
 const uint8_t* configuration_descriptors[] = {
     configuration_descriptor0,
     configuration_descriptor1,
@@ -116,6 +135,8 @@ const uint8_t* configuration_descriptors[] = {
     configuration_descriptor3,
     configuration_descriptor4,
     configuration_descriptor5,
+    configuration_descriptor6,
+    configuration_descriptor7,
 };
 
 char const* string_desc_arr[] = {
@@ -130,6 +151,7 @@ char const* string_desc_arr[] = {
 uint8_t const* tud_descriptor_device_cb() {
     desc_device.idVendor = (our_descriptor->vid != 0) ? our_descriptor->vid : USB_VID;
     desc_device.idProduct = (our_descriptor->pid != 0) ? our_descriptor->pid : USB_PID;
+    desc_device.bcdDevice = our_descriptor->bcd_device;
     return (uint8_t const*) &desc_device;
 }
 
@@ -137,6 +159,9 @@ uint8_t const* tud_descriptor_device_cb() {
 // Application return pointer to descriptor
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
+    if ((our_descriptor->idx == 7) && temp_config_override) {
+        return configuration_descriptor6;
+    }
     return configuration_descriptors[our_descriptor->idx];
 }
 
@@ -145,9 +170,9 @@ uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const* tud_hid_descriptor_report_cb(uint8_t itf) {
     if (itf == ITF_NUM_PEDAL) {
-        return pedal_report_descriptor;
+        return is_powermic_descriptor(our_descriptor->idx) ? powermic_report_descriptor : pedal_report_descriptor;
     } else if (itf == ITF_NUM_HID) {
-        return our_descriptor->descriptor;
+        return (our_descriptor->host_descriptor != nullptr) ? our_descriptor->host_descriptor : our_descriptor->descriptor;
     } else if (itf == ITF_NUM_CONFIG) {
         return config_report_descriptor;
     }
@@ -175,6 +200,13 @@ uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
             return NULL;
 
         const char* str = string_desc_arr[index];
+        if (is_powermic_descriptor(our_descriptor->idx)) {
+            if (index == 1) {
+                str = "Dictaphone Corporation";
+            } else if (index == 2) {
+                str = "PowerMicII-NS";
+            }
+        }
 
         // Cap at max char
         chr_count = strlen(str);
@@ -202,6 +234,11 @@ uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
 
 uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t* buffer, uint16_t reqlen) {
     if (itf == ITF_NUM_PEDAL) {
+        if (is_powermic_descriptor(our_descriptor->idx) && (report_type == HID_REPORT_TYPE_FEATURE)) {
+            uint16_t len = (reqlen < sizeof(powermic_feature_report)) ? reqlen : sizeof(powermic_feature_report);
+            memcpy(buffer, powermic_feature_report, len);
+            return len;
+        }
         return 0;
     } else if (itf == ITF_NUM_HID) {
         return handle_get_report0(report_id, buffer, reqlen);
@@ -212,7 +249,17 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
 
 void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t const* buffer, uint16_t bufsize) {
     if (itf == ITF_NUM_PEDAL) {
-        // footpedal has no set report
+        if (is_powermic_descriptor(our_descriptor->idx)) {
+            if ((report_type == HID_REPORT_TYPE_OUTPUT) && (bufsize >= 1)) {
+                bool led_on = (buffer[0] & 0x01) != 0;
+                activity_led_set_override(led_on);
+                powermic_record_led_state = led_on;
+                powermic_record_led_changed = true;
+            } else if ((report_type == HID_REPORT_TYPE_FEATURE) && (bufsize > 0)) {
+                uint16_t len = (bufsize < sizeof(powermic_feature_report)) ? bufsize : sizeof(powermic_feature_report);
+                memcpy(powermic_feature_report, buffer, len);
+            }
+        }
     } else if (itf == ITF_NUM_HID) {
         if ((report_id == 0) && (report_type == 0) && (bufsize > 0)) {
             report_id = buffer[0];
@@ -232,6 +279,11 @@ void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
 
 void tud_mount_cb() {
     reset_resolution_multiplier();
+    if (powermic_record_led_state) {
+        activity_led_set_override(false);
+        powermic_record_led_state = false;
+        powermic_record_led_changed = true;
+    }
     if (boot_protocol_keyboard) {
         boot_protocol_keyboard = false;
         boot_protocol_updated = true;

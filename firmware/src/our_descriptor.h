@@ -15,10 +15,15 @@
 #define REPORT_ID_KEYBOARD 2
 #define REPORT_ID_CONSUMER 3
 #define REPORT_ID_PEDAL 9
+#define REPORT_ID_POWERMIC 10
 
-#define MAX_INPUT_REPORT_ID 9
+#define MAX_INPUT_REPORT_ID 10
 
-#define NOUR_DESCRIPTORS 6
+#define NOUR_DESCRIPTORS 8
+
+inline bool is_powermic_descriptor(uint8_t idx) {
+    return (idx == 6) || (idx == 7);
+}
 
 typedef void (*device_connected_t)(uint16_t interface, uint16_t vid, uint16_t pid);
 typedef void (*device_disconnected_t)(uint8_t dev_addr);
@@ -40,6 +45,9 @@ struct our_descriptor_def_t {
     uint32_t descriptor_length;
     uint16_t vid = 0;
     uint16_t pid = 0;
+    uint16_t bcd_device = 0x0100;
+    const uint8_t* host_descriptor = nullptr;
+    uint32_t host_descriptor_length = 0;
     device_connected_t device_connected = nullptr;
     device_disconnected_t device_disconnected = nullptr;
     main_loop_task_t main_loop_task = nullptr;
@@ -59,6 +67,9 @@ extern const our_descriptor_def_t our_descriptors[];
 
 extern const uint8_t pedal_report_descriptor[];
 extern const uint32_t pedal_report_descriptor_length;
+
+extern const uint8_t powermic_report_descriptor[];
+extern const uint32_t powermic_report_descriptor_length;
 
 extern const uint8_t config_report_descriptor[];
 extern const uint32_t config_report_descriptor_length;

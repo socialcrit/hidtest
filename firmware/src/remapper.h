@@ -14,6 +14,9 @@
 
 #define DPAD_USAGE 0x00010039
 
+#define POWERMIC_RECORD_LED_USAGE 0x0008004B
+#define WEB_CONFIG_OVERRIDE_USAGE 0xFFF70001
+
 typedef bool (*send_report_t)(uint8_t interface, const uint8_t* report_with_id, uint8_t len);
 
 void set_mapping_from_config();

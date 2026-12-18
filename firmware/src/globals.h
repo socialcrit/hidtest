@@ -69,4 +69,10 @@ extern bool boot_protocol_updated;
 
 extern volatile PersistConfigReturnCode persist_config_return_code;
 
+extern uint8_t web_config_override_trigger;
+extern volatile bool temp_config_override;
+extern volatile bool temp_config_override_requested;
+extern volatile bool powermic_record_led_state;
+extern volatile bool powermic_record_led_changed;
+
 #endif

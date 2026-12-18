@@ -1923,6 +1923,37 @@ void apply_quirks(uint16_t vendor_id, uint16_t product_id, std::unordered_map<ui
         };
     }
 
+    // Nuance / Dictaphone PowerMic II & III (0554:1001): map all 14 descriptor button bits (bitpos 8..21) to 0x00090014..0x00090021
+    if ((vendor_id == 0x0554) && (product_id == 0x1001)) {
+        for (uint8_t i = 0; i < 14; i++) {
+            usage_map[0][0x00090014 + i] = (usage_def_t){
+                .report_id = 0,
+                .size = 1,
+                .bitpos = (uint16_t) (8 + i),
+                .is_relative = false,
+                .logical_minimum = 0,
+                .logical_maximum = 1,
+            };
+        }
+    }
+
+    // VEC / PI Engineering VEC USB Footpedal (05F3:00FF): map 3 pedal bits (bitpos 0..2) to 0x00090011..0x00090013
+    if ((vendor_id == 0x05F3) && (product_id == 0x00FF)) {
+        usage_map[0].erase(0x00090001);
+        usage_map[0].erase(0x00090002);
+        usage_map[0].erase(0x00090003);
+        for (uint8_t i = 0; i < 3; i++) {
+            usage_map[0][0x00090011 + i] = (usage_def_t){
+                .report_id = 0,
+                .size = 1,
+                .bitpos = i,
+                .is_relative = false,
+                .logical_minimum = 0,
+                .logical_maximum = 1,
+            };
+        }
+    }
+
     // apply user-defined quirks
     my_mutex_enter(MutexId::QUIRKS);
     for (uint16_t i = 0; i < quirks.size(); i++) {

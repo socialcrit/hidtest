@@ -28,7 +28,7 @@ const uint8_t H_RESOLUTION_BITMASK = (1 << 2);
 const uint32_t V_SCROLL_USAGE = 0x00010038;
 const uint32_t H_SCROLL_USAGE = 0x000C0238;
 
-const uint8_t NLAYERS = 4;
+const uint8_t NLAYERS = 8;
 const uint32_t LAYERS_USAGE_PAGE = 0xFFF10000;
 const uint32_t MACRO_USAGE_PAGE = 0xFFF20000;
 const uint32_t EXPR_USAGE_PAGE = 0xFFF30000;
@@ -124,6 +124,7 @@ std::unordered_map<uint8_t, uint8_t> hub_ports;  // dev_addr -> hub_port
 uint16_t active_ports_mask = 0;
 
 uint8_t dpad_state = 0;
+static int32_t* web_config_chord_ptrs[4] = { NULL, NULL, NULL, NULL };
 
 inline int32_t handle_scroll(map_source_t& map_source, uint32_t target_usage, int32_t movement, uint64_t now) {
     // movement is always non-zero
@@ -408,20 +409,24 @@ void set_mapping_from_config() {
         uint8_t orig_source_port = source_port;
         if (((mapping.source_usage & 0xFFFF0000) == EXPR_USAGE_PAGE) ||
             ((mapping.source_usage & 0xFFFF0000) == REGISTER_USAGE_PAGE) ||
-            ((mapping.source_usage & 0xFFFF0000) == GPIO_USAGE_PAGE)) {
+            ((mapping.source_usage & 0xFFFF0000) == GPIO_USAGE_PAGE) ||
+            (mapping.source_usage == POWERMIC_RECORD_LED_USAGE)) {
             source_port = 0;
         }
         uint8_t target_port = (mapping.hub_ports >> 4) & 0x0F;
         if ((mapping.target_usage & 0xFFFF0000) == LAYERS_USAGE_PAGE) {
             uint16_t layer = mapping.target_usage & 0xFFFF;
-            if (mapping.flags & MAPPING_FLAG_STICKY) {
-                // sticky layer-triggering mappings are forces to NOT be present on the layer they trigger
-                layer_mask &= ~(1 << layer);
-                // but for unmapped passthrough purposes we pretend they are
-                mapped_on_layers[mapping.source_usage] |= (1 << layer) & ((1 << NLAYERS) - 1);
-            } else {
-                // non-sticky layer-triggering mappings are forced to BE present on the layer they trigger
-                layer_mask |= (1 << layer) & ((1 << NLAYERS) - 1);
+            if (layer < NLAYERS) {
+                uint8_t target_layer_bit = (uint8_t) (1u << layer);
+                if (mapping.flags & MAPPING_FLAG_STICKY) {
+                    // sticky layer-triggering mappings are forced to NOT be present on the layer they trigger
+                    layer_mask &= ~target_layer_bit;
+                    // but for unmapped passthrough purposes we pretend they are
+                    mapped_on_layers[mapping.source_usage] |= target_layer_bit;
+                } else {
+                    // non-sticky layer-triggering mappings are forced to BE present on the layer they trigger
+                    layer_mask |= target_layer_bit;
+                }
             }
         }
 
@@ -602,6 +607,20 @@ void set_mapping_from_config() {
         }
     }
 
+    for (int i = 0; i < 4; i++) {
+        web_config_chord_ptrs[i] = NULL;
+    }
+    if (our_descriptor->idx == 7) {
+        // Reserve input state slots for Left Ctrl + Right Ctrl + Left Shift + Escape
+        // so Mode 7 Web Config recovery works even if keys are remapped or passthrough is off.
+        const uint32_t chord_usages[4] = { 0x000700E0, 0x000700E4, 0x000700E1, 0x00070029 };
+        for (int i = 0; i < 4; i++) {
+            if (assign_state_slot(chord_usages[i], 0, false)) {
+                web_config_chord_ptrs[i] = get_state_ptr(chord_usages[i], 0);
+            }
+        }
+    }
+
     for (auto const& [hub_port_target, sources] : reverse_mapping_map) {
         uint8_t hub_port = (hub_port_target >> 32) & 0xFF;
         uint32_t target = hub_port_target & 0xFFFFFFFF;
@@ -659,6 +678,13 @@ void set_mapping_from_config() {
                 .len = sizeof(registers),
                 .size = 8 * sizeof(registers[0]),
                 .bitpos = (uint16_t) (((target & 0xFFFF) - 1) * 8 * sizeof(registers[0])),
+            });
+        } else if (target == WEB_CONFIG_OVERRIDE_USAGE) {
+            rev_map.our_usages.push_back((out_usage_def_t){
+                .data = &web_config_override_trigger,
+                .len = sizeof(web_config_override_trigger),
+                .size = 1,
+                .bitpos = 0,
             });
         } else {
             bool handled = false;
@@ -1131,6 +1157,9 @@ void process_mapping(bool auto_repeat) {
     uint8_t new_layer_state_mask = 0;
     for (auto const& rev_map : reverse_mapping_layers) {
         uint16_t i = rev_map.target & 0xFFFF;
+        if (i >= NLAYERS) {
+            continue;
+        }
         for (auto const& map_source : rev_map.sources) {
             if (!map_source.sticky) {
                 if ((map_source.layer_mask & layer_state_mask) &&
@@ -1209,6 +1238,7 @@ void process_mapping(bool auto_repeat) {
     digipot_state[4] = 0;
     digipot_state[5] = 0;
     dpad_state = 0;
+    web_config_override_trigger = 0;
 
     for (auto& rev_map : reverse_mapping) {
         uint32_t target = rev_map.target;
@@ -1327,6 +1357,8 @@ void process_mapping(bool auto_repeat) {
                 put_bits(gpio_out_state, sizeof(gpio_out_state), (uint16_t) (usage & 0xFFFF), 1, 1);
             } else if ((usage & 0xFFFF0000) == DPAD_USAGE_PAGE) {
                 put_bits(&dpad_state, sizeof(dpad_state), (uint16_t) (usage & 0xFFFF) - 1, 1, 1);
+            } else if (usage == WEB_CONFIG_OVERRIDE_USAGE) {
+                web_config_override_trigger = 1;
             } else {
                 bool handled = false;
                 for (auto const& array_usage : our_array_range_usages) {
@@ -1362,6 +1394,17 @@ void process_mapping(bool auto_repeat) {
             }
         }
     }
+
+    if ((our_descriptor->idx == 7) && !temp_config_override) {
+        bool chord_held = (web_config_chord_ptrs[0] != NULL) && (*web_config_chord_ptrs[0] != 0) &&
+                          (web_config_chord_ptrs[1] != NULL) && (*web_config_chord_ptrs[1] != 0) &&
+                          (web_config_chord_ptrs[2] != NULL) && (*web_config_chord_ptrs[2] != 0) &&
+                          (web_config_chord_ptrs[3] != NULL) && (*web_config_chord_ptrs[3] != 0);
+        if ((web_config_override_trigger != 0) || chord_held) {
+            temp_config_override_requested = true;
+        }
+    }
+    web_config_override_trigger = 0;
 
     if (have_dpad) {
         uint8_t dpad_val = dpad_table[dpad_state];
@@ -1443,8 +1486,22 @@ bool send_report(send_report_t do_send_report) {
     bool sent = false;
     if (our_descriptor == &our_descriptors[our_descriptor_number]) {
         if (report_id == REPORT_ID_PEDAL) {
-            uint8_t pedal_report[3] = { 0, outgoing_reports[or_head][1], outgoing_reports[or_head][2] };
-            sent = do_send_report(0, pedal_report, report_sizes[report_id] + 1);
+            if (!is_powermic_descriptor(our_descriptor->idx)) {
+                uint8_t pedal_report[3] = { 0, outgoing_reports[or_head][1], outgoing_reports[or_head][2] };
+                sent = do_send_report(0, pedal_report, report_sizes[report_id] + 1);
+            } else {
+                sent = true;
+            }
+        } else if (report_id == REPORT_ID_POWERMIC) {
+            if (is_powermic_descriptor(our_descriptor->idx)) {
+                uint8_t powermic_report[4] = { 0, outgoing_reports[or_head][1], outgoing_reports[or_head][2], outgoing_reports[or_head][3] };
+                sent = do_send_report(0, powermic_report, report_sizes[report_id] + 1);
+            } else {
+                sent = true;
+            }
+        } else if ((report_id == REPORT_ID_CONSUMER) && is_powermic_descriptor(our_descriptor->idx)) {
+            // Strict PowerMic Interface 1 exposes Keyboard + Mouse only (no Consumer Control collection)
+            sent = true;
         } else {
             sent = do_send_report(1, outgoing_reports[or_head], report_sizes[report_id] + 1);
         }
@@ -1463,6 +1520,10 @@ bool send_report(send_report_t do_send_report) {
 
 bool send_monitor_report(send_report_t do_send_report) {
     if ((monitor_usages_queued == 0) || suspended) {
+        return false;
+    }
+    if ((our_descriptor->idx == 7) && !temp_config_override) {
+        monitor_usages_queued = 0;
         return false;
     }
 
@@ -1917,7 +1978,8 @@ void update_their_descriptor_derivates() {
             map_source.is_binary = ((binary_usage_set.count(map_source.input_state) > 0) &&
                                        (map_source.usage != H_SCROLL_USAGE) &&
                                        !((map_source.usage >= 0x00010030) && (map_source.usage <= 0x00010039))) ||
-                                   ((map_source.usage & 0xFFFF0000) == GPIO_USAGE_PAGE);
+                                   ((map_source.usage & 0xFFFF0000) == GPIO_USAGE_PAGE) ||
+                                   (map_source.usage == POWERMIC_RECORD_LED_USAGE);
         }
         auto search = their_out_usages_flat.find(rev_map.target);
         if (search != their_out_usages_flat.end()) {

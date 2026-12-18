@@ -15,6 +15,7 @@
 #include <pico/mutex.h>
 #include <pico/platform.h>
 #include <pico/stdio.h>
+#include <pico/time.h>
 #include <pico/unique_id.h>
 
 #include "activity_led.h"
@@ -276,6 +277,14 @@ int main() {
             update_their_descriptor_derivates();
             their_descriptor_updated = false;
         }
+        if (powermic_record_led_changed) {
+            powermic_record_led_changed = false;
+            int32_t state = powermic_record_led_state ? 1 : 0;
+            set_input_state(POWERMIC_RECORD_LED_USAGE, state, state);
+            if (monitor_enabled) {
+                monitor_usage(POWERMIC_RECORD_LED_USAGE, state, 0);
+            }
+        }
         if (tick) {
             bool gpio_state_changed = read_gpio(time_us_64());
             if (gpio_state_changed) {
@@ -289,6 +298,15 @@ int main() {
 #ifdef MCP4651_ENABLED
             mcp4651_write();
 #endif
+        }
+        if (temp_config_override_requested) {
+            temp_config_override_requested = false;
+            if ((our_descriptor->idx == 7) && !temp_config_override) {
+                temp_config_override = true;
+                tud_disconnect();
+                sleep_ms(250);
+                tud_connect();
+            }
         }
         tud_task();
         if (boot_protocol_updated) {

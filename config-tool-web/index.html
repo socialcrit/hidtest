@@ -1,5 +1,5 @@
 <!doctype html>
-<html style="scrollbar-gutter: stable both-edges;">
+<html lang="en" style="scrollbar-gutter: stable both-edges;">
 
 <head>
     <meta charset="utf-8">
@@ -8,339 +8,1155 @@
     <meta name="description" content="Web-based configuration tool for HID Remapper devices to customize keymappings, macros, expressions, quirks, and device settings.">
     <meta property="og:title" content="HID Remapper Configuration">
     <meta property="og:description" content="Web-based configuration tool for HID Remapper devices to customize keymappings, macros, expressions, quirks, and device settings.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-1BmE4kWBq78iYhFldvKuhfTAU6auU8tT94WrHftjDbrCEXSU1oBoqyl2QvZ6jIW3" crossorigin="anonymous">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.min.js" integrity="sha384-QJHtvGhmr9XOIpI6YVutG+2QOK9T+ZnN4kzFN1RtK3zEFEIsxhlmWl5/YESvpZ13" crossorigin="anonymous"></script>
     <script src="code.js" type="module"></script>
+    <style>
+        :root {
+            --bg-canvas: #f8fafc;
+            --bg-surface: #ffffff;
+            --bg-subtle: #f1f5f9;
+            --border-hairline: #e2e8f0;
+            --border-strong: #cbd5e1;
+            --text-primary: #0f172a;
+            --text-secondary: #475569;
+            --text-muted: #64748b;
+            --accent: #2563eb;
+            --accent-hover: #1d4ed8;
+            --accent-soft: #eff6ff;
+            --success: #16a34a;
+            --danger: #dc2626;
+            --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+
+        body {
+            background-color: var(--bg-canvas);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            font-size: 14px;
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .app-shell {
+            max-width: 1120px;
+            min-height: 100vh;
+        }
+
+        .workspace-sheet {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-hairline);
+            border-radius: 12px;
+            padding: 24px;
+        }
+
+        .app-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .app-title {
+            font-size: 1.5rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: var(--text-primary);
+            margin: 0;
+            white-space: nowrap;
+        }
+
+        .device-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            font-weight: 500;
+            font-size: 0.875rem;
+            border-radius: 8px;
+            transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+                color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .btn-primary {
+            background-color: var(--accent);
+            border-color: var(--accent);
+        }
+
+        .btn-primary:hover,
+        .btn-primary:focus {
+            background-color: var(--accent-hover);
+            border-color: var(--accent-hover);
+        }
+
+        .btn-surface {
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-strong);
+            color: var(--text-primary);
+        }
+
+        .btn-surface:hover,
+        .btn-surface:focus {
+            background-color: var(--bg-subtle);
+            border-color: #94a3b8;
+            color: var(--text-primary);
+        }
+
+        .btn-surface:disabled {
+            opacity: 0.5;
+            background-color: var(--bg-subtle);
+        }
+
+        .nav-tabs {
+            border-bottom: 1px solid var(--border-hairline);
+            gap: 4px;
+        }
+
+        .nav-tabs .nav-link {
+            color: var(--text-secondary);
+            border: none;
+            border-bottom: 2px solid transparent;
+            border-radius: 6px 6px 0 0;
+            padding: 10px 14px;
+            font-weight: 500;
+            white-space: nowrap;
+        }
+
+        .nav-tabs .nav-link:hover {
+            color: var(--text-primary);
+            background-color: var(--bg-subtle);
+        }
+
+        .nav-tabs .nav-link.active {
+            color: var(--accent);
+            background-color: transparent;
+            border-bottom-color: var(--accent);
+            font-weight: 600;
+        }
+
+        /* Organization Toolbar */
+        .org-toolbar {
+            background-color: var(--bg-subtle);
+            border: 1px solid var(--border-hairline);
+            border-radius: 10px;
+            padding: 12px 14px;
+            margin-top: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .org-toolbar-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .search-wrap {
+            position: relative;
+            flex: 1 1 260px;
+            min-width: 200px;
+            max-width: 420px;
+        }
+
+        .search-icon {
+            position: absolute;
+            left: 11px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-muted);
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+        }
+
+        .search-input {
+            padding-left: 34px;
+            padding-right: 32px;
+            font-size: 0.875rem;
+            border-color: var(--border-strong);
+            border-radius: 8px;
+            height: 36px;
+        }
+
+        .search-clear-btn {
+            position: absolute;
+            right: 6px;
+            top: 50%;
+            transform: translateY(-50%);
+            border: none;
+            background: transparent;
+            color: var(--text-muted);
+            width: 24px;
+            height: 24px;
+            border-radius: 4px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 16px;
+            line-height: 1;
+        }
+
+        .search-clear-btn:hover {
+            background: var(--border-hairline);
+            color: var(--text-primary);
+        }
+
+        .toolbar-controls-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .toolbar-field-label {
+            font-size: 0.8125rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+            white-space: nowrap;
+            margin: 0;
+        }
+
+        .toolbar-select {
+            height: 36px;
+            font-size: 0.8125rem;
+            border-color: var(--border-strong);
+            border-radius: 8px;
+            padding-top: 0;
+            padding-bottom: 0;
+            width: auto;
+        }
+
+        .segmented-group {
+            display: inline-flex;
+            align-items: center;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-strong);
+            border-radius: 8px;
+            padding: 2px;
+            gap: 2px;
+            flex-wrap: wrap;
+        }
+
+        .segmented-btn {
+            border: none;
+            background: transparent;
+            color: var(--text-secondary);
+            font-size: 0.8125rem;
+            font-weight: 500;
+            padding: 4px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+            transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+                color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .segmented-btn:hover {
+            color: var(--text-primary);
+            background: var(--bg-subtle);
+        }
+
+        .segmented-btn.active {
+            background: var(--accent);
+            color: #ffffff;
+        }
+
+        .toggle-btn {
+            height: 36px;
+            padding: 0 12px;
+            border: 1px solid var(--border-strong);
+            background: var(--bg-surface);
+            color: var(--text-primary);
+            border-radius: 8px;
+            font-size: 0.8125rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .toggle-btn:hover {
+            background: #ffffff;
+            border-color: #94a3b8;
+        }
+
+        .toggle-btn[aria-pressed="true"] {
+            background: var(--accent-soft);
+            border-color: var(--accent);
+            color: var(--accent);
+            font-weight: 600;
+        }
+
+        .summary-line {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            font-size: 0.8125rem;
+            color: var(--text-muted);
+            margin-top: 12px;
+            padding: 0 2px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .summary-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .unsaved-cue {
+            color: #b45309;
+            font-weight: 500;
+        }
+
+        .auto-expand-cue {
+            color: var(--accent);
+            font-weight: 500;
+        }
+
+        /* Mapping Grid */
+        .mappings-scroll-wrap {
+            overflow-x: auto;
+            margin-top: 10px;
+            border: 1px solid var(--border-hairline);
+            border-radius: 10px;
+            background: var(--bg-surface);
+        }
+
+        .mappings-table-inner {
+            min-width: 920px;
+            width: 100%;
+        }
+
+        .mapping-grid-header,
+        .mapping_container {
+            display: grid;
+            grid-template-columns: 128px minmax(165px, 1fr) minmax(165px, 1fr) minmax(180px, auto) 84px 86px;
+            gap: 10px;
+            align-items: center;
+            padding: 8px 12px;
+        }
+
+        .mapping-grid-header {
+            background: var(--bg-subtle);
+            border-bottom: 1px solid var(--border-hairline);
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            padding-top: 10px;
+            padding-bottom: 10px;
+        }
+
+        .col-sort-link {
+            color: var(--text-secondary);
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .col-sort-link:hover {
+            color: var(--text-primary);
+        }
+
+        .col-sort-link.is-sorted {
+            color: var(--accent);
+        }
+
+        .sort-chevron {
+            font-size: 0.7rem;
+            line-height: 1;
+        }
+
+        .mapping_container {
+            border-bottom: 1px solid var(--border-hairline);
+            background: var(--bg-surface);
+            position: relative;
+            transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .mapping_container:last-child {
+            border-bottom: none;
+        }
+
+        .mapping_container:hover {
+            background-color: #f8fafc;
+        }
+
+        .mapping_container.is-dragging {
+            opacity: 0.42;
+            background-color: var(--accent-soft);
+        }
+
+        .mapping_container.drop-before::before,
+        .mapping_container.drop-after::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background-color: var(--accent);
+            pointer-events: none;
+            z-index: 4;
+        }
+
+        .mapping_container.drop-before::before {
+            top: -1px;
+        }
+
+        .mapping_container.drop-after::after {
+            bottom: -1px;
+        }
+
+        .mapping_container.row-moved-flash {
+            background-color: var(--accent-soft);
+        }
+
+        /* Row Controls (Handle + Move Buttons + Delete) */
+        .row-order-controls {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+        }
+
+        .drag-handle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 30px;
+            border-radius: 6px;
+            color: var(--text-muted);
+            cursor: grab;
+            user-select: none;
+            flex-shrink: 0;
+        }
+
+        .drag-handle:hover {
+            background: var(--bg-subtle);
+            color: var(--text-primary);
+        }
+
+        .drag-handle:active {
+            cursor: grabbing;
+        }
+
+        .row-icon-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 28px;
+            padding: 0;
+            border: 1px solid transparent;
+            border-radius: 5px;
+            background: transparent;
+            color: var(--text-secondary);
+            cursor: pointer;
+            font-size: 12px;
+            line-height: 1;
+            flex-shrink: 0;
+        }
+
+        .row-icon-btn:hover:not(:disabled) {
+            background: var(--bg-subtle);
+            border-color: var(--border-strong);
+            color: var(--text-primary);
+        }
+
+        .row-icon-btn:disabled {
+            opacity: 0.28;
+            cursor: default;
+        }
+
+        .row-icon-btn.delete_button {
+            color: var(--text-muted);
+            margin-left: 2px;
+            font-size: 15px;
+        }
+
+        .row-icon-btn.delete_button:hover {
+            background: #fef2f2;
+            border-color: #fecaca;
+            color: var(--danger);
+        }
+
+        /* Usage Buttons */
+        .usage-select-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            min-height: 34px;
+            padding: 5px 12px;
+            font-size: 0.8125rem;
+            font-weight: 500;
+            color: var(--text-primary);
+            background: var(--bg-surface);
+            border: 1px solid var(--border-strong);
+            border-radius: 7px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .usage-select-btn:hover {
+            background: var(--accent-soft);
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .usage-select-btn .button_label {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .hub_port_badge {
+            font-family: var(--font-mono);
+            font-size: 0.6875rem;
+            font-weight: 600;
+            background-color: var(--text-primary) !important;
+            color: #ffffff;
+            padding: 2px 5px;
+            border-radius: 4px;
+        }
+
+        /* Layer & Flag Matrices */
+        .layer-matrix {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        }
+
+        .layer-cell,
+        .flag-cell {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-width: 20px;
+            line-height: 1.1;
+        }
+
+        .layer-cell .form-check-input,
+        .flag-cell .form-check-input {
+            margin: 0;
+            cursor: pointer;
+            width: 15px;
+            height: 15px;
+        }
+
+        .layer-num-label,
+        .flag-letter-label {
+            font-family: var(--font-mono);
+            font-size: 0.6875rem;
+            font-variant-numeric: tabular-nums;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        .flags-matrix {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            border-left: 1px solid var(--border-hairline);
+            padding-left: 8px;
+        }
+
+        .scaling_input {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            font-size: 0.8125rem;
+            height: 34px;
+            padding: 4px 8px;
+            border-color: var(--border-strong);
+            border-radius: 7px;
+        }
+
+        /* Layer Group Headers */
+        .layer_group_header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 7px 12px;
+            background: #f8fafc;
+            border-bottom: 1px solid var(--border-hairline);
+            user-select: none;
+            transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .layer_group_header.drop-into-group {
+            background: var(--accent-soft);
+            outline: 2px solid var(--accent);
+            outline-offset: -2px;
+        }
+
+        .layer_group_toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            border: none;
+            background: transparent;
+            padding: 2px 4px;
+            color: var(--text-primary);
+            font-size: 0.8125rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .layer_group_chevron {
+            display: inline-block;
+            width: 14px;
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .layer_group_header.is-collapsed .layer_group_chevron {
+            transform: rotate(-90deg);
+        }
+
+        .layer_group_meta {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .layer_group_drop_hint {
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--accent);
+        }
+
+        /* Empty States */
+        .empty-state-box {
+            padding: 36px 20px;
+            text-align: center;
+            color: var(--text-secondary);
+        }
+
+        .empty-state-title {
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-bottom: 4px;
+        }
+
+        .empty-state-desc {
+            font-size: 0.8125rem;
+            color: var(--text-muted);
+            margin-bottom: 14px;
+        }
+
+        /* Monitor & Misc Tabular Alignment */
+        .monitor_usage,
+        .monitor_last_value,
+        .monitor_min_value,
+        .monitor_max_value,
+        .expression_input,
+        code {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .btn:focus-visible,
+        .segmented-btn:focus-visible,
+        .toggle-btn:focus-visible,
+        .row-icon-btn:focus-visible,
+        .layer_group_toggle:focus-visible,
+        .form-control:focus-visible,
+        .form-select:focus-visible,
+        .form-check-input:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 1px;
+            box-shadow: none;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                transition-duration: 0.01ms !important;
+                animation-duration: 0.01ms !important;
+            }
+        }
+    </style>
 </head>
 
 <body>
 
-    <div class="container d-flex flex-column" style="max-width: 720px; min-height: 100vh;">
+    <div class="container app-shell d-flex flex-column py-sm-4 py-3">
 
-        <h1 class="mt-sm-5 mt-3">HID Remapper Configuration</h1>
+        <div class="workspace-sheet flex-grow-1 d-flex flex-column">
 
-        <div class="row my-4">
-            <div class="col">
-                <button id="open_device" type="button" class="btn btn-primary w-100">Open device</button>
+            <header class="app-header mb-4">
+                <h1 class="app-title">HID Remapper Configuration</h1>
+
+                <div class="device-actions">
+                    <button id="open_device" type="button" class="btn btn-surface">Open device</button>
+                    <button id="load_from_device" type="button" class="btn btn-surface">Load from device</button>
+                    <button id="save_to_device" type="button" class="btn btn-primary position-relative">
+                        <span id="save_to_device_checkmark" class="position-absolute top-0 start-100 translate-middle badge bg-success rounded-pill hub_port_badge d-none" style="background-color: var(--success) !important;">&check;</span>
+                        <span>Save to device</span>
+                    </button>
+                </div>
+            </header>
+
+            <div id="error" class="alert alert-danger d-none"></div>
+
+            <div class="nav nav-tabs" id="nav-tab" role="tablist">
+                <button class="nav-link active" id="nav-mappings-tab" data-bs-toggle="tab" data-bs-target="#nav-mappings" type="button" role="tab">Mappings</button>
+                <button class="nav-link" id="nav-settings-tab" data-bs-toggle="tab" data-bs-target="#nav-settings" type="button" role="tab">Settings</button>
+                <button class="nav-link" id="nav-macros-tab" data-bs-toggle="tab" data-bs-target="#nav-macros" type="button" role="tab">Macros</button>
+                <button class="nav-link" id="nav-expressions-tab" data-bs-toggle="tab" data-bs-target="#nav-expressions" type="button" role="tab">Expressions</button>
+                <button class="nav-link" id="nav-actions-tab" data-bs-toggle="tab" data-bs-target="#nav-actions" type="button" role="tab">Actions</button>
+                <button class="nav-link" id="nav-monitor-tab" data-bs-toggle="tab" data-bs-target="#nav-monitor" type="button" role="tab">Monitor</button>
+                <button class="nav-link" id="nav-examples-tab" data-bs-toggle="tab" data-bs-target="#nav-examples" type="button" role="tab">Examples</button>
             </div>
-            <div class="col">
-                <button id="load_from_device" type="button" class="btn btn-primary w-100">Load from device</button>
-            </div>
-            <div class="col">
-                <button id="save_to_device" type="button" class="btn btn-primary w-100 position-relative">
-                    <span id="save_to_device_checkmark" class="position-absolute top-0 start-100 translate-middle badge bg-success rounded-pill hub_port_badge d-none">&check;</span>
-                    <span>Save to device</span>
-                </button>
-            </div>
-        </div>
 
-        <div id="error" class="alert alert-danger d-none"></div>
+            <div class="tab-content flex-grow-1">
 
-        <div class="nav nav-tabs" id="nav-tab" role="tablist">
-            <button class="nav-link active" id="nav-mappings-tab" data-bs-toggle="tab" data-bs-target="#nav-mappings" type="button" role="tab">Mappings</button>
-            <button class="nav-link" id="nav-settings-tab" data-bs-toggle="tab" data-bs-target="#nav-settings" type="button" role="tab">Settings</button>
-            <button class="nav-link" id="nav-macros-tab" data-bs-toggle="tab" data-bs-target="#nav-macros" type="button" role="tab">Macros</button>
-            <button class="nav-link" id="nav-expressions-tab" data-bs-toggle="tab" data-bs-target="#nav-expressions" type="button" role="tab">Expressions</button>
-            <button class="nav-link" id="nav-actions-tab" data-bs-toggle="tab" data-bs-target="#nav-actions" type="button" role="tab">Actions</button>
-            <button class="nav-link" id="nav-monitor-tab" data-bs-toggle="tab" data-bs-target="#nav-monitor" type="button" role="tab">Monitor</button>
-            <button class="nav-link" id="nav-examples-tab" data-bs-toggle="tab" data-bs-target="#nav-examples" type="button" role="tab">Examples</button>
-        </div>
+                <div class="tab-pane active" id="nav-mappings" role="tabpanel" tabindex="0">
 
-        <div class="tab-content flex-grow-1">
-
-            <div class="tab-pane active" id="nav-mappings" role="tabpanel" tabindex="0">
-
-                <div class="row pb-2 mt-3" style="overflow-x: auto;">
-                    <div style="min-width: 720px; width: 100%;">
-                        <div class="row my-2 align-items-end">
-                            <div class="col-1"></div>
-                            <div class="col-3 text-center"><a href="#" id="input-column-header" class="text-decoration-none text-reset d-block">Input</a></div>
-                            <div class="col-3 text-center"><a href="#" id="output-column-header" class="text-decoration-none text-reset d-block">Output</a></div>
-                            <div class="col-3">
-                                <div class="d-flex align-items-end">
-                                    <div class="flex-fill text-center"><a href="#" id="layer-column-header" class="text-decoration-none text-reset d-block">Layer</a></div>
-                                    <div class="text-start pt-1" style="writing-mode: vertical-rl; transform: rotate(180deg); line-height: 1.2em;">Sticky<br>Tap<br>Hold</div>
-                                </div>
+                    <div class="org-toolbar" aria-label="Mapping organization toolbar">
+                        <div class="org-toolbar-row">
+                            <div class="search-wrap">
+                                <span class="search-icon" aria-hidden="true">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                                </span>
+                                <input type="text" id="mapping_search_input" class="form-control search-input" placeholder="Search input, output, port, or flags..." aria-label="Search mappings">
+                                <button type="button" id="mapping_search_clear" class="search-clear-btn d-none" title="Clear search" aria-label="Clear search">&times;</button>
                             </div>
-                            <div class="col-2 text-center">Scaling</div>
+
+                            <div class="toolbar-controls-group">
+                                <label for="visible_layers_select" class="toolbar-field-label">Layers</label>
+                                <select id="visible_layers_select" class="form-select toolbar-select" aria-label="Visible layers count">
+                                    <option value="4">4 layers (0–3)</option>
+                                    <option value="5">5 layers (0–4)</option>
+                                    <option value="6">6 layers (0–5)</option>
+                                    <option value="7">7 layers (0–6)</option>
+                                    <option value="8">8 layers (0–7)</option>
+                                </select>
+
+                                <button type="button" id="group_by_layer_toggle" class="toggle-btn" aria-pressed="false" title="Group rows visually under collapsible layer headers">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>
+                                    <span>Group by layer</span>
+                                </button>
+                            </div>
                         </div>
 
-                        <div id="mappings">
+                        <div class="org-toolbar-row">
+                            <div id="layer_filter_bar" class="segmented-group" role="group" aria-label="Filter mappings by layer">
+                                <button type="button" class="segmented-btn active" data-layer-filter="all">All</button>
+                                <button type="button" class="segmented-btn" data-layer-filter="0">L0</button>
+                                <button type="button" class="segmented-btn" data-layer-filter="1">L1</button>
+                                <button type="button" class="segmented-btn" data-layer-filter="2">L2</button>
+                                <button type="button" class="segmented-btn" data-layer-filter="3">L3</button>
+                                <button type="button" class="segmented-btn d-none" data-layer-filter="4">L4</button>
+                                <button type="button" class="segmented-btn d-none" data-layer-filter="5">L5</button>
+                                <button type="button" class="segmented-btn d-none" data-layer-filter="6">L6</button>
+                                <button type="button" class="segmented-btn d-none" data-layer-filter="7">L7</button>
+                                <button type="button" class="segmented-btn d-none" data-layer-filter="none">None</button>
+                            </div>
+
+                            <div class="toolbar-controls-group">
+                                <label for="mapping_sort_select" class="toolbar-field-label">Sort</label>
+                                <select id="mapping_sort_select" class="form-select toolbar-select" aria-label="Sort mappings by">
+                                    <option value="custom">Custom order</option>
+                                    <option value="layer">Layer</option>
+                                    <option value="input_name">Input (A–Z)</option>
+                                    <option value="input_category">Input (Category)</option>
+                                    <option value="output_name">Output (A–Z)</option>
+                                    <option value="port">USB Port</option>
+                                    <option value="flags">Modifier flags</option>
+                                </select>
+                                <button type="button" id="mapping_sort_dir_btn" class="toggle-btn" title="Toggle sort direction (ascending / descending)" aria-label="Toggle sort direction">
+                                    <span id="mapping_sort_dir_label">↑ Asc</span>
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                <div class="text-center mt-2 mb-3">
-                    <button id="add_mapping" type="button" class="btn btn-primary">Add mapping</button>
-                </div>
-
-            </div>
-
-            <div class="tab-pane" id="nav-settings" role="tabpanel" tabindex="0">
-
-                <div class="row mt-4">
-                    <div class="col-4 text-end">
-                        Unmapped inputs passthrough on layer
+                    <div class="summary-line" id="mappings_summary_bar">
+                        <div class="summary-meta">
+                            <span id="mappings_count_text">Showing 1 of 1 mappings</span>
+                            <span aria-hidden="true">·</span>
+                            <span id="visible_layers_summary">Layers 0–3</span>
+                            <span id="auto_expand_notice" class="auto-expand-cue d-none"></span>
+                            <span id="unsaved_changes_notice" class="unsaved-cue d-none">· Unsaved changes (Save to device to persist)</span>
+                        </div>
+                        <span class="text-muted">Drag rows or use arrows to reorder · Saved to device &amp; JSON</span>
                     </div>
-                    <div class="col-8">
-                        <div class="form-check form-check-inline">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox0" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox0" class="form-check-label">0</label>
-                        </div>
-                        <div class="form-check form-check-inline">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox1" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox1" class="form-check-label">1</label>
-                        </div>
-                        <div class="form-check form-check-inline">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox2" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox2" class="form-check-label">2</label>
-                        </div>
-                        <div class="form-check form-check-inline">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox3" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox3" class="form-check-label">3</label>
-                        </div>
-                        <div class="form-check form-check-inline d-none">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox4" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox4" class="form-check-label">4</label>
-                        </div>
-                        <div class="form-check form-check-inline d-none">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox5" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox5" class="form-check-label">5</label>
-                        </div>
-                        <div class="form-check form-check-inline d-none">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox6" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox6" class="form-check-label">6</label>
-                        </div>
-                        <div class="form-check form-check-inline d-none">
-                            <input type="checkbox" id="unmapped_passthrough_checkbox7" class="form-check-input">
-                            <label for="unmapped_passthrough_checkbox7" class="form-check-label">7</label>
-                        </div>
-                    </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="partial_scroll_timeout_input" class="col-form-label">Partial scroll timeout</label>
-                    </div>
-                    <div class="col-auto">
-                        <div class="input-group">
-                            <input type="number" id="partial_scroll_timeout_input" class="form-control text-end" style="max-width: 100px;">
-                            <span class="input-group-text">ms</span>
+
+                    <div class="mappings-scroll-wrap">
+                        <div class="mappings-table-inner">
+                            <div class="mapping-grid-header">
+                                <div class="text-start ps-1">Order</div>
+                                <div class="text-center">
+                                    <a href="#" id="input-column-header" class="col-sort-link">
+                                        <span>Input</span>
+                                        <span class="sort-chevron" data-col-chevron="input_name"></span>
+                                    </a>
+                                </div>
+                                <div class="text-center">
+                                    <a href="#" id="output-column-header" class="col-sort-link">
+                                        <span>Output</span>
+                                        <span class="sort-chevron" data-col-chevron="output_name"></span>
+                                    </a>
+                                </div>
+                                <div class="text-center">
+                                    <a href="#" id="layer-column-header" class="col-sort-link">
+                                        <span>Layers</span>
+                                        <span class="sort-chevron" data-col-chevron="layer"></span>
+                                    </a>
+                                </div>
+                                <div class="text-center" title="Sticky · Tap · Hold">S · T · H</div>
+                                <div class="text-end pe-1">Scaling</div>
+                            </div>
+
+                            <div id="mappings">
+                            </div>
+
+                            <div id="mappings_empty_state" class="empty-state-box d-none">
+                                <div class="empty-state-title">No mappings configured</div>
+                                <div class="empty-state-desc">Add a mapping to route inputs from your keyboard, mouse, footpedal, or PowerMic.</div>
+                                <button id="add_first_mapping_btn" type="button" class="btn btn-primary">Add first mapping</button>
+                            </div>
+
+                            <div id="mappings_no_matches_state" class="empty-state-box d-none">
+                                <div class="empty-state-title">No mappings match your current filter</div>
+                                <div class="empty-state-desc">Try clearing the search query or switching the layer filter back to All.</div>
+                                <button id="reset_filters_btn" type="button" class="btn btn-surface">Reset filters</button>
+                            </div>
                         </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="tap_hold_threshold_input" class="col-form-label">Tap-hold threshold</label>
-                    </div>
-                    <div class="col-auto">
-                        <div class="input-group">
-                            <input type="number" id="tap_hold_threshold_input" class="form-control text-end" style="max-width: 100px;">
-                            <span class="input-group-text">ms</span>
+
+                    <div class="d-flex justify-content-between align-items-center mt-3 mb-2">
+                        <button id="add_mapping" type="button" class="btn btn-primary">Add mapping</button>
+                        <div class="d-flex gap-2">
+                            <button id="expand_all_groups_btn" type="button" class="btn btn-surface btn-sm d-none">Expand all</button>
+                            <button id="collapse_all_groups_btn" type="button" class="btn btn-surface btn-sm d-none">Collapse all</button>
                         </div>
                     </div>
+
                 </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="gpio_debounce_time_input" class="col-form-label">GPIO debounce time</label>
-                    </div>
-                    <div class="col-auto">
-                        <div class="input-group">
-                            <input type="number" id="gpio_debounce_time_input" class="form-control text-end" style="max-width: 100px;">
-                            <span class="input-group-text">ms</span>
+
+                <div class="tab-pane" id="nav-settings" role="tabpanel" tabindex="0">
+
+                    <div class="row mt-4 align-items-center">
+                        <div class="col-4 text-end">
+                            <label for="settings_visible_layers_select" class="col-form-label">Visible layers in UI</label>
+                        </div>
+                        <div class="col-auto">
+                            <select id="settings_visible_layers_select" class="form-select">
+                                <option value="4">4 layers (0–3)</option>
+                                <option value="5">5 layers (0–4)</option>
+                                <option value="6">6 layers (0–5)</option>
+                                <option value="7">7 layers (0–6)</option>
+                                <option value="8">8 layers (0–7)</option>
+                            </select>
+                        </div>
+                        <div class="col text-muted small">
+                            Firmware supports up to 8 layers (0–7). Auto-expands if higher layers are used.
                         </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="macro_entry_duration_input" class="col-form-label">Macro step duration</label>
-                    </div>
-                    <div class="col-auto">
-                        <div class="input-group">
-                            <input type="number" min="1" max="256" id="macro_entry_duration_input" class="form-control text-end" style="max-width: 100px;">
-                            <span class="input-group-text">ms</span>
+
+                    <div class="row mt-3 align-items-center">
+                        <div class="col-4 text-end">
+                            Unmapped inputs passthrough on layer
+                        </div>
+                        <div class="col-8">
+                            <div class="form-check form-check-inline passthrough_layer_item" data-layer="0">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox0" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox0" class="form-check-label font-monospace">0</label>
+                            </div>
+                            <div class="form-check form-check-inline passthrough_layer_item" data-layer="1">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox1" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox1" class="form-check-label font-monospace">1</label>
+                            </div>
+                            <div class="form-check form-check-inline passthrough_layer_item" data-layer="2">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox2" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox2" class="form-check-label font-monospace">2</label>
+                            </div>
+                            <div class="form-check form-check-inline passthrough_layer_item" data-layer="3">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox3" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox3" class="form-check-label font-monospace">3</label>
+                            </div>
+                            <div class="form-check form-check-inline passthrough_layer_item d-none" data-layer="4">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox4" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox4" class="form-check-label font-monospace">4</label>
+                            </div>
+                            <div class="form-check form-check-inline passthrough_layer_item d-none" data-layer="5">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox5" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox5" class="form-check-label font-monospace">5</label>
+                            </div>
+                            <div class="form-check form-check-inline passthrough_layer_item d-none" data-layer="6">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox6" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox6" class="form-check-label font-monospace">6</label>
+                            </div>
+                            <div class="form-check form-check-inline passthrough_layer_item d-none" data-layer="7">
+                                <input type="checkbox" id="unmapped_passthrough_checkbox7" class="form-check-input">
+                                <label for="unmapped_passthrough_checkbox7" class="form-check-label font-monospace">7</label>
+                            </div>
                         </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="interval_override_dropdown" class="col-form-label">Override polling rate</label>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="partial_scroll_timeout_input" class="col-form-label">Partial scroll timeout</label>
+                        </div>
+                        <div class="col-auto">
+                            <div class="input-group">
+                                <input type="number" id="partial_scroll_timeout_input" class="form-control text-end font-monospace" style="max-width: 110px;">
+                                <span class="input-group-text">ms</span>
+                            </div>
+                        </div>
                     </div>
-                    <div class="col-auto">
-                        <select class="form-select" id="interval_override_dropdown">
-                            <option value="0">don't override</option>
-                            <option value="16">62.5 Hz</option>
-                            <option value="8">125 Hz</option>
-                            <option value="4">250 Hz</option>
-                            <option value="2">500 Hz</option>
-                            <option value="1">1000 Hz</option>
-                        </select>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="tap_hold_threshold_input" class="col-form-label">Tap-hold threshold</label>
+                        </div>
+                        <div class="col-auto">
+                            <div class="input-group">
+                                <input type="number" id="tap_hold_threshold_input" class="form-control text-end font-monospace" style="max-width: 110px;">
+                                <span class="input-group-text">ms</span>
+                            </div>
+                        </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="our_descriptor_number_dropdown" class="col-form-label">Emulated device type</label>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="gpio_debounce_time_input" class="col-form-label">GPIO debounce time</label>
+                        </div>
+                        <div class="col-auto">
+                            <div class="input-group">
+                                <input type="number" id="gpio_debounce_time_input" class="form-control text-end font-monospace" style="max-width: 110px;">
+                                <span class="input-group-text">ms</span>
+                            </div>
+                        </div>
                     </div>
-                    <div class="col-auto">
-                        <select class="form-select" id="our_descriptor_number_dropdown">
-                            <option value="0">Mouse and keyboard</option>
-                            <option value="1">Absolute mouse and keyboard</option>
-                            <option value="2">Switch gamepad</option>
-                            <option value="3">PS4 arcade stick</option>
-                            <option value="4">Stadia controller</option>
-                            <option value="5">XAC/Flex compatible</option>
-                        </select>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="macro_entry_duration_input" class="col-form-label">Macro step duration</label>
+                        </div>
+                        <div class="col-auto">
+                            <div class="input-group">
+                                <input type="number" min="1" max="256" id="macro_entry_duration_input" class="form-control text-end font-monospace" style="max-width: 110px;">
+                                <span class="input-group-text">ms</span>
+                            </div>
+                        </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="input_labels_dropdown" class="col-form-label">Input labels</label>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="interval_override_dropdown" class="col-form-label">Override polling rate</label>
+                        </div>
+                        <div class="col-auto">
+                            <select class="form-select" id="interval_override_dropdown">
+                                <option value="0">don't override</option>
+                                <option value="16">62.5 Hz</option>
+                                <option value="8">125 Hz</option>
+                                <option value="4">250 Hz</option>
+                                <option value="2">500 Hz</option>
+                                <option value="1">1000 Hz</option>
+                            </select>
+                        </div>
                     </div>
-                    <div class="col-auto">
-                        <select class="form-select" id="input_labels_dropdown">
-                            <option value="0">mouse</option>
-                            <option value="1">gamepad</option>
-                        </select>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="our_descriptor_number_dropdown" class="col-form-label">Emulated device type</label>
+                        </div>
+                        <div class="col-auto">
+                            <select class="form-select" id="our_descriptor_number_dropdown">
+                                <option value="0">Mouse and keyboard (VEC Footpedal 05F3:00FF)</option>
+                                <option value="1">Absolute mouse and keyboard (VEC Footpedal 05F3:00FF)</option>
+                                <option value="2">Switch gamepad</option>
+                                <option value="3">PS4 arcade stick</option>
+                                <option value="4">Stadia controller</option>
+                                <option value="5">XAC/Flex compatible</option>
+                                <option value="6">Nuance PowerMic II (0554:1001) + Mouse and keyboard (with Web Config)</option>
+                                <option value="7">Nuance PowerMic II (0554:1001) Strict (No Web Config — PowerScribe recommended)</option>
+                            </select>
+                        </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="gpio_output_mode_dropdown" class="col-form-label">GPIO output mode</label>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="input_labels_dropdown" class="col-form-label">Input labels</label>
+                        </div>
+                        <div class="col-auto">
+                            <select class="form-select" id="input_labels_dropdown">
+                                <option value="0">mouse</option>
+                                <option value="1">gamepad</option>
+                            </select>
+                        </div>
                     </div>
-                    <div class="col-auto">
-                        <select class="form-select" id="gpio_output_mode_dropdown">
-                            <option value="0">0=low, 1=high</option>
-                            <option value="1">0=high impedance, 1=low</option>
-                        </select>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="gpio_output_mode_dropdown" class="col-form-label">GPIO output mode</label>
+                        </div>
+                        <div class="col-auto">
+                            <select class="form-select" id="gpio_output_mode_dropdown">
+                                <option value="0">0=low, 1=high</option>
+                                <option value="1">0=high impedance, 1=low</option>
+                            </select>
+                        </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="ignore_auth_dev_inputs_checkbox" class="col-form-label">Ignore auth device inputs</label>
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="ignore_auth_dev_inputs_checkbox" class="col-form-label">Ignore auth device inputs</label>
+                        </div>
+                        <div class="col-auto d-flex align-items-center">
+                            <input type="checkbox" id="ignore_auth_dev_inputs_checkbox" class="form-check-input">
+                        </div>
                     </div>
-                    <div class="col-auto">
-                        <input type="checkbox" id="ignore_auth_dev_inputs_checkbox" class="form-check-input align-middle">
+                    <div class="row mt-3">
+                        <div class="col-4 text-end">
+                            <label for="normalize_gamepad_inputs_checkbox" class="col-form-label">Normalize gamepad inputs</label>
+                        </div>
+                        <div class="col-auto d-flex align-items-center">
+                            <input type="checkbox" id="normalize_gamepad_inputs_checkbox" class="form-check-input">
+                        </div>
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <div class="col-4 text-end">
-                        <label for="normalize_gamepad_inputs_checkbox" class="col-form-label">Normalize gamepad inputs</label>
+                    <div class="row mt-4 text-muted small">
+                        <p class="mb-2"><em>Changes to the emulated device type become active after disconnecting and reconnecting HID Remapper.</em></p>
+                        <p class="mb-2"><em>In <strong>Strict PowerMic II mode (7)</strong>, the Web Config USB interface is hidden so PowerScribe sees only the genuine PowerMic II + Keyboard/Mouse interfaces. To temporarily re-enable Web Config without reflashing, press <strong>Left Ctrl + Right Ctrl + Left Shift + Escape</strong> on a connected keyboard or trigger any input mapped to <strong>Open Web Config Mode</strong> (<code>0xFFF70001</code>).</em></p>
+                        <p class="mb-0"><em>Changes to gamepad input normalization are applied after re-plugging the device or HID Remapper.</em></p>
                     </div>
-                    <div class="col-auto">
-                        <input type="checkbox" id="normalize_gamepad_inputs_checkbox" class="form-check-input align-middle">
+
+                    <hr class="my-4">
+
+                    <h5 class="mb-3">Custom usages</h5>
+
+                    <div id="quirks_container">
+
                     </div>
-                </div>
-                <div class="row mt-3">
-                    <p><em>Changes to the emulated device type become active after disconnecting and reconnecting HID Remapper.</em></p>
-                    <p><em>Changes to gamepad input normalization are applied after re-plugging the device or HID Remapper.</em></p>
-                </div>
-
-                <h5 class="mt-4">Custom usages</h5>
-
-                <div id="quirks_container">
-
-                </div>
-                <div class="mt-4">
-                    <button id="add_quirk" type="button" class="btn btn-primary">Add usage</button>
-                </div>
-
-                <div class="row mt-3">
-                    <em>If both Vendor ID and Product ID are zero, usage applies to all interfaces on all devices.<br>
-                    Set size to zero to remove an existing usage.<br>
-                    Custom usages are only applied after re-plugging the device or HID Remapper.</em>
-                </div>
-            </div>
-
-            <div class="tab-pane" id="nav-macros" role="tabpanel" tabindex="0">
-
-                <div class="accordion mt-4" id="macros_container">
-
-                </div>
-
-            </div>
-
-            <div class="tab-pane" id="nav-expressions" role="tabpanel" tabindex="0">
-
-                <div class="mt-4" id="expressions_container">
-
-                </div>
-
-                <div class="row mt-4">
-                    <em>Expression /* comments */ are not saved to device, but they are preserved in exported JSON files.</em>
-                </div>
-            </div>
-
-            <div class="tab-pane" id="nav-actions" role="tabpanel" tabindex="0">
-
-                <div class="row mt-4">
-                    <div class="col-4">
-                        <button id="download_json" type="button" class="btn btn-primary w-100">Export JSON</button>
+                    <div class="mt-3">
+                        <button id="add_quirk" type="button" class="btn btn-primary">Add usage</button>
                     </div>
-                    <div class="col-4">
-                        <button id="upload_json" type="button" class="btn btn-primary w-100">Import JSON</button>
-                    </div>
-                </div>
 
-                <div class="row mt-4">
-                    <div class="col-4">
-                        <button id="flash_firmware" type="button" class="btn btn-primary w-100">Flash firmware</button>
-                    </div>
-                    <div class="col-4" id="flash_b_side_container">
-                        <button id="flash_b_side" type="button" class="btn btn-primary w-100">Flash B side</button>
-                    </div>
-                </div>
-
-                <div class="row mt-4">
-                    <div class="col-4 d-none" id="pair_new_device_container">
-                        <button id="pair_new_device" type="button" class="btn btn-primary w-100">Pair new device</button>
-                    </div>
-                    <div class="col-4 d-none" id="clear_bonds_container">
-                        <button id="clear_bonds" type="button" class="btn btn-primary w-100">Forget all devices</button>
+                    <div class="row mt-3 text-muted small">
+                        <em>If both Vendor ID and Product ID are zero, usage applies to all interfaces on all devices.<br>
+                        Set size to zero to remove an existing usage.<br>
+                        Custom usages are only applied after re-plugging the device or HID Remapper.</em>
                     </div>
                 </div>
 
-            </div>
+                <div class="tab-pane" id="nav-macros" role="tabpanel" tabindex="0">
 
-            <div class="tab-pane" id="nav-monitor" role="tabpanel" tabindex="0">
+                    <div class="accordion mt-4" id="macros_container">
 
-                <p class="mt-4">Interact with the device connected to HID Remapper to see what usage codes it generates.</p>
-
-                <div>
-                    <button id="monitor_clear" type="button" class="btn btn-primary">Clear</button>
-                </div>
-
-                <div id="monitor_header" class="row p-1 mt-4 mb-2 d-none">
-                    <div class="col-1 text-center"></div>
-                    <div class="col-2 text-center monitor_usage">Usage</div>
-                    <div class="col-3 text-center monitor_readable_name"></div>
-                    <div class="col-2 text-center monitor_last_value">Last value</div>
-                    <div class="col-2 text-center monitor_min_value">Min value</div>
-                    <div class="col-2 text-center monitor_max_value">Max value</div>
-                </div>
-
-                <div id="monitor_container">
-                </div>
-
-            </div>
-
-            <div class="tab-pane" id="nav-examples" role="tabpanel" tabindex="0">
-
-                <ul id="examples" class="mt-4 list-group">
-
-                </ul>
-
-                <div class="card mt-4 mb-3">
-                    <div class="card-header d-flex justify-content-between align-items-center">
-                        <strong>VEC USB Footpedal (05F3:00FF) 3-Interface Composite Architecture &amp; CircuitPython Reference</strong>
-                        <span class="text-muted small">VID: 0x05F3 · PID: 0x00FF · Interface 0 (EP 0x81) · Button 17–19 (0x00090011–0x00090013)</span>
                     </div>
-                    <div class="card-body">
-                        <p class="small text-muted mb-2">
-                            HID Remapper exposes a global 3-interface USB composite layout (<code>VID=0x05F3</code>, <code>PID=0x00FF</code>): <strong>Interface 0 (EP 0x81)</strong> provides a standalone 29-byte Report-ID-less VEC Footpedal interface (2-byte reports: <code>0100</code> Left, <code>0200</code> Middle, <code>0400</code> Right), <strong>Interface 1 (EP 0x82)</strong> provides standard Keyboard/Mouse/Gamepad output, and <strong>Interface 2 (EP 0x83)</strong> provides WebHID configuration. Map any button, key, or GPIO to <strong>Footpedal left (Button 17 / 0x00090011)</strong>, <strong>Footpedal middle (Button 18 / 0x00090012)</strong>, or <strong>Footpedal right (Button 19 / 0x00090013)</strong>.
+
+                </div>
+
+                <div class="tab-pane" id="nav-expressions" role="tabpanel" tabindex="0">
+
+                    <div class="mt-4" id="expressions_container">
+
+                    </div>
+
+                    <div class="row mt-4 text-muted small">
+                        <em>Expression /* comments */ are not saved to device, but they are preserved in exported JSON files.</em>
+                    </div>
+                </div>
+
+                <div class="tab-pane" id="nav-actions" role="tabpanel" tabindex="0">
+
+                    <div class="row mt-4 g-3">
+                        <div class="col-sm-4">
+                            <button id="download_json" type="button" class="btn btn-primary w-100">Export JSON</button>
+                        </div>
+                        <div class="col-sm-4">
+                            <button id="upload_json" type="button" class="btn btn-surface w-100">Import JSON</button>
+                        </div>
+                    </div>
+
+                    <div class="row mt-3 g-3">
+                        <div class="col-sm-4">
+                            <button id="flash_firmware" type="button" class="btn btn-surface w-100">Flash firmware</button>
+                        </div>
+                        <div class="col-sm-4" id="flash_b_side_container">
+                            <button id="flash_b_side" type="button" class="btn btn-surface w-100">Flash B side</button>
+                        </div>
+                    </div>
+
+                    <div class="row mt-3 g-3">
+                        <div class="col-sm-4 d-none" id="pair_new_device_container">
+                            <button id="pair_new_device" type="button" class="btn btn-surface w-100">Pair new device</button>
+                        </div>
+                        <div class="col-sm-4 d-none" id="clear_bonds_container">
+                            <button id="clear_bonds" type="button" class="btn btn-surface w-100">Forget all devices</button>
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="tab-pane" id="nav-monitor" role="tabpanel" tabindex="0">
+
+                    <p class="mt-4 text-secondary">Interact with the device connected to HID Remapper to see what usage codes it generates.</p>
+
+                    <div>
+                        <button id="monitor_clear" type="button" class="btn btn-surface">Clear</button>
+                    </div>
+
+                    <div id="monitor_header" class="row p-2 mt-4 mb-2 border-bottom fw-semibold small text-secondary d-none">
+                        <div class="col-1 text-center"></div>
+                        <div class="col-2 text-center monitor_usage">Usage</div>
+                        <div class="col-3 text-center monitor_readable_name">Name</div>
+                        <div class="col-2 text-end monitor_last_value">Last value</div>
+                        <div class="col-2 text-end monitor_min_value">Min value</div>
+                        <div class="col-2 text-end monitor_max_value">Max value</div>
+                    </div>
+
+                    <div id="monitor_container">
+                    </div>
+
+                </div>
+
+                <div class="tab-pane" id="nav-examples" role="tabpanel" tabindex="0">
+
+                    <ul id="examples" class="mt-4 list-group list-group-flush">
+
+                    </ul>
+
+                    <div class="mt-4 pt-3 border-top">
+                        <div class="d-flex justify-content-between align-items-baseline flex-wrap gap-2 mb-2">
+                            <h6 class="mb-0 fw-semibold">PowerScribe One: VEC Footpedal (05F3:00FF) &amp; Nuance PowerMic II (0554:1001) Reference</h6>
+                            <span class="text-muted small">Verified 64-Byte PowerMic II Descriptor · Strict 2-Interface Mode</span>
+                        </div>
+                        <p class="small text-secondary mb-3">
+                            <strong>1. Simultaneous Physical PowerMic Mode (Default — Device Type 0):</strong> Enumerates as <code>VID=0x05F3, PID=0x00FF</code> (VEC USB Footpedal) with the Report-ID-less Footpedal descriptor on <strong>Interface 0 (EP 0x81)</strong>, clean Keyboard/Mouse/Media on <strong>Interface 1 (EP 0x82)</strong>, and WebHID Config on <strong>Interface 2 (EP 0x83)</strong>. Map inputs to <code>0x00090011</code>–<code>0x00090013</code> (Footpedal L/M/R) with zero conflict alongside a physical PowerMic.<br>
+                            <strong>2. Nuance PowerMic II Modes (Device Types 6 &amp; 7):</strong> Enumerates as <code>VID=0x0554, PID=0x1001, bcdDevice=0x0204</code> (<code>Dictaphone Corporation</code> / <code>PowerMicII-NS</code>) with the exact 64-byte genuine PowerMic II descriptor (14 buttons <code>0x00090014</code>–<code>0x00090021</code>, 1-byte Recording LED Output, 39-byte barcode-probe Feature report, 4-byte EP / 10ms poll) on <strong>Interface 0</strong> and strict Keyboard + Mouse ONLY on <strong>Interface 1</strong> (no Consumer Control). <strong>Mode 6</strong> keeps Web Config on Interface 2 for easy tuning; <strong>Mode 7 (Strict)</strong> hides Interface 2 completely so PowerScribe never opens extra non-exclusive collections. To re-enter Web Config from Mode 7, press <strong>Left Ctrl + Right Ctrl + Left Shift + Escape</strong> or trigger an input mapped to <strong>Open Web Config Mode</strong> (<code>0xFFF70001</code>).<br>
+                            <strong>3. Recording LED Feedback &amp; Native USB Host Input:</strong> PowerScribe's 1-byte Recording LED output (Bit 0) holds the RP2040 onboard LED solidly ON and is also exposed as the remappable source input <strong>PowerMic Record LED</strong> (<code>0x0008004B</code>) for driving external tally LEDs (GPIO) or layer shifts. Plugging a physical PowerMic II/III (<code>0554:1001</code>) or VEC Footpedal (<code>05F3:00FF</code>) into HID Remapper's USB Host port automatically decodes all 14 PowerMic buttons and 3 Footpedal pedals.
                         </p>
-                        <pre class="bg-light p-3 rounded small mb-0"><code>FOOTPAD_REPORT_DESCRIPTOR = bytes((  
-    0x05, 0x0C,  #   Usage Page (Consumer)    
+                        <pre class="bg-light p-3 rounded small mb-0 border"><code>FOOTPAD_REPORT_DESCRIPTOR = bytes((
+    0x05, 0x0C,  #   Usage Page (Consumer)
     0x09, 0x03,  #   Usage (Programmable Buttons)
-    0xA1, 0x01,  #   Collection (Application)    
+    0xA1, 0x01,  #   Collection (Application)
     0x05, 0x09,  #   Usage Page (Button)
     0x19, 0x01,  #   Usage Minimum (0x01)
     0x29, 0x03,  #   Usage Maximum (0x03)
@@ -360,100 +1176,119 @@
 
 footpad = usb_hid.Device(
     report_descriptor=FOOTPAD_REPORT_DESCRIPTOR,
-    usage_page=0x0C,           #
-    usage=0x03,                #
-    report_ids=(0,),           #
-    in_report_lengths=(2,),    # This footpad sends 3 bits of data + 5 bits of padding + 8 bits of padding in its report.
-    out_report_lengths=(0,),   # It does not receive any reports.
+    usage_page=0x0C,
+    usage=0x03,
+    report_ids=(0,),
+    in_report_lengths=(2,),
+    out_report_lengths=(0,),
 )
 
 supervisor.set_usb_identification(
-                                  manufacturer='VEC',
-                                  product='VEC USB Footpedal',
-                                  vid=0x05F3, 
-                                  pid=0x00FF 
+    manufacturer='VEC',
+    product='VEC USB Footpedal',
+    vid=0x05F3,
+    pid=0x00FF
 )</code></pre>
                     </div>
+
                 </div>
 
             </div>
 
         </div>
 
-        <div class="text-center text-muted mt-4 mb-4">
+        <footer class="text-center text-muted small mt-3 mb-2">
             For more information, see <a class="text-reset" href="https://www.remapper.org/">remapper.org</a>.
-        </div>
+        </footer>
 
     </div>
 
+    <template id="layer_group_header_template">
+        <div class="layer_group_header">
+            <button type="button" class="layer_group_toggle" aria-expanded="true">
+                <span class="layer_group_chevron" aria-hidden="true">▾</span>
+                <span class="layer_group_title">Layer 0</span>
+                <span class="layer_group_meta">· 0 mappings</span>
+            </button>
+            <span class="layer_group_drop_hint d-none">Drop to move here</span>
+        </div>
+    </template>
+
     <template id="mapping_template">
-        <div class="row mb-1 mapping_container">
-            <div class="col-1"><button type="button" class="btn btn-primary delete_button">×</button></div>
-            <div class="col-3">
-                <button type="button" class="btn btn-primary w-100 source_button position-relative">
-                    <span class="position-absolute top-50 start-0 translate-middle badge bg-info rounded-pill hub_port_badge">0</span>
+        <div class="mapping_container" draggable="false">
+            <div class="row-order-controls">
+                <span class="drag-handle" title="Drag to reorder" aria-label="Drag to reorder">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.25"/><circle cx="10.5" cy="3.5" r="1.25"/><circle cx="5.5" cy="8" r="1.25"/><circle cx="10.5" cy="8" r="1.25"/><circle cx="5.5" cy="12.5" r="1.25"/><circle cx="10.5" cy="12.5" r="1.25"/></svg>
+                </span>
+                <button type="button" class="row-icon-btn move_top_btn" title="Move to top" aria-label="Move to top">⤒</button>
+                <button type="button" class="row-icon-btn move_up_btn" title="Move up" aria-label="Move up">↑</button>
+                <button type="button" class="row-icon-btn move_down_btn" title="Move down" aria-label="Move down">↓</button>
+                <button type="button" class="row-icon-btn move_bottom_btn" title="Move to bottom" aria-label="Move to bottom">⤓</button>
+                <button type="button" class="row-icon-btn delete_button" title="Delete mapping" aria-label="Delete mapping">&times;</button>
+            </div>
+            <div>
+                <button type="button" class="usage-select-btn source_button position-relative">
+                    <span class="position-absolute top-50 start-0 translate-middle badge hub_port_badge">0</span>
                     <span class="button_label">source</span>
                 </button>
             </div>
-            <div class="col-3">
-                <button type="button" class="btn btn-primary w-100 target_button position-relative">
-                    <span class="position-absolute top-50 start-0 translate-middle badge bg-info rounded-pill hub_port_badge">0</span>
+            <div>
+                <button type="button" class="usage-select-btn target_button position-relative">
+                    <span class="position-absolute top-50 start-0 translate-middle badge hub_port_badge">0</span>
                     <span class="button_label">target</span>
                 </button>
             </div>
-            <div class="col-3">
-                <div class="d-flex lh-1 text-center">
-                    <div class="flex-fill row gx-1 justify-content-center">
-                        <div class="col-auto">
-                            <input class="form-check-input layer_checkbox0" type="checkbox" value="">
-                            <br><span class="text-muted small">0</span>
-                        </div>
-                        <div class="col-auto">
-                            <input class="form-check-input layer_checkbox1" type="checkbox" value="">
-                            <br><span class="text-muted small">1</span>
-                        </div>
-                        <div class="col-auto">
-                            <input class="form-check-input layer_checkbox2" type="checkbox" value="">
-                            <br><span class="text-muted small">2</span>
-                        </div>
-                        <div class="col-auto">
-                            <input class="form-check-input layer_checkbox3" type="checkbox" value="">
-                            <br><span class="text-muted small">3</span>
-                        </div>
-                        <div class="col-auto d-none">
-                            <input class="form-check-input layer_checkbox4" type="checkbox" value="">
-                            <br><span class="text-muted small">4</span>
-                        </div>
-                        <div class="col-auto d-none">
-                            <input class="form-check-input layer_checkbox5" type="checkbox" value="">
-                            <br><span class="text-muted small">5</span>
-                        </div>
-                        <div class="col-auto d-none">
-                            <input class="form-check-input layer_checkbox6" type="checkbox" value="">
-                            <br><span class="text-muted small">6</span>
-                        </div>
-                        <div class="col-auto d-none">
-                            <input class="form-check-input layer_checkbox7" type="checkbox" value="">
-                            <br><span class="text-muted small">7</span>
-                        </div>
-                    </div>
-                    <div class="row gx-1">
-                        <div class="col-auto ms-1" title="Sticky">
-                            <input class="form-check-input sticky_checkbox" type="checkbox" value="">
-                            <br><span class="text-muted small">S</span>
-                        </div>
-                        <div class="col-auto" title="Tap">
-                            <input class="form-check-input tap_checkbox" type="checkbox" value="">
-                            <br><span class="text-muted small">T</span>
-                        </div>
-                        <div class="col-auto" title="Hold">
-                            <input class="form-check-input hold_checkbox" type="checkbox" value="">
-                            <br><span class="text-muted small">H</span>
-                        </div>
-                    </div>
+            <div class="layer-matrix">
+                <div class="layer-cell" data-layer="0">
+                    <input class="form-check-input layer_checkbox0" type="checkbox" value="" aria-label="Layer 0">
+                    <span class="layer-num-label">0</span>
+                </div>
+                <div class="layer-cell" data-layer="1">
+                    <input class="form-check-input layer_checkbox1" type="checkbox" value="" aria-label="Layer 1">
+                    <span class="layer-num-label">1</span>
+                </div>
+                <div class="layer-cell" data-layer="2">
+                    <input class="form-check-input layer_checkbox2" type="checkbox" value="" aria-label="Layer 2">
+                    <span class="layer-num-label">2</span>
+                </div>
+                <div class="layer-cell" data-layer="3">
+                    <input class="form-check-input layer_checkbox3" type="checkbox" value="" aria-label="Layer 3">
+                    <span class="layer-num-label">3</span>
+                </div>
+                <div class="layer-cell d-none" data-layer="4">
+                    <input class="form-check-input layer_checkbox4" type="checkbox" value="" aria-label="Layer 4">
+                    <span class="layer-num-label">4</span>
+                </div>
+                <div class="layer-cell d-none" data-layer="5">
+                    <input class="form-check-input layer_checkbox5" type="checkbox" value="" aria-label="Layer 5">
+                    <span class="layer-num-label">5</span>
+                </div>
+                <div class="layer-cell d-none" data-layer="6">
+                    <input class="form-check-input layer_checkbox6" type="checkbox" value="" aria-label="Layer 6">
+                    <span class="layer-num-label">6</span>
+                </div>
+                <div class="layer-cell d-none" data-layer="7">
+                    <input class="form-check-input layer_checkbox7" type="checkbox" value="" aria-label="Layer 7">
+                    <span class="layer-num-label">7</span>
                 </div>
             </div>
-            <div class="col-2"><input class="form-control scaling_input text-end" type="number"></div>
+            <div class="flags-matrix">
+                <div class="flag-cell" title="Sticky">
+                    <input class="form-check-input sticky_checkbox" type="checkbox" value="" aria-label="Sticky">
+                    <span class="flag-letter-label">S</span>
+                </div>
+                <div class="flag-cell" title="Tap">
+                    <input class="form-check-input tap_checkbox" type="checkbox" value="" aria-label="Tap">
+                    <span class="flag-letter-label">T</span>
+                </div>
+                <div class="flag-cell" title="Hold">
+                    <input class="form-check-input hold_checkbox" type="checkbox" value="" aria-label="Hold">
+                    <span class="flag-letter-label">H</span>
+                </div>
+            </div>
+            <div>
+                <input class="form-control scaling_input text-end" type="number" step="any" aria-label="Scaling">
+            </div>
         </div>
     </template>
 
@@ -462,7 +1297,7 @@ supervisor.set_usb_identification(
     </template>
 
     <template id="example_template">
-        <li class="list-group-item border border-0"><a class="text-muted" href="javascript:void(0);"></a></li>
+        <li class="list-group-item border-0 px-0"><a class="text-secondary text-decoration-none" href="javascript:void(0);"></a></li>
     </template>
 
     <template id="macro_template">
@@ -496,7 +1331,7 @@ supervisor.set_usb_identification(
 
     <template id="macro_item_template">
         <div class="btn-group macro_item col-auto">
-            <button type="button" class="delete_macro_item btn btn-primary">×</button>
+            <button type="button" class="delete_macro_item btn btn-primary">&times;</button>
             <button type="button" class="macro_item_usage btn btn-primary" data-hid-usage="0x00000000">
                 <span class="button_label">Nothing</span>
             </button>
@@ -511,10 +1346,10 @@ supervisor.set_usb_identification(
     </template>
 
     <template id="monitor_template">
-        <div class="row monitor_row p-1 my-2 rounded">
-            <div class="col-1"><button type="button" title="map this" class="btn btn-sm btn-primary map_this_button" style="padding: 0rem 0.4rem;">+</button></div>
+        <div class="row monitor_row p-2 my-1 rounded align-items-center">
+            <div class="col-1"><button type="button" title="map this" class="btn btn-sm btn-primary map_this_button" style="padding: 0rem 0.45rem;">+</button></div>
             <div class="col-2 text-center monitor_usage position-relative">
-                <span class="position-absolute top-50 start-0 translate-middle badge bg-info rounded-pill hub_port_badge">0</span>
+                <span class="position-absolute top-50 start-0 translate-middle badge hub_port_badge">0</span>
                 <span class="font-monospace usage_label"></span>
             </div>
             <div class="col-3 text-center monitor_readable_name"></div>
@@ -525,35 +1360,35 @@ supervisor.set_usb_identification(
     </template>
 
     <template id="quirk_template">
-        <div>
+        <div class="border-bottom pb-3 mb-3">
             <div class="row">
                 <div class="col-1 pt-3">
-                    <button type="button" class="btn btn-primary delete_button">×</button>
+                    <button type="button" class="btn btn-surface delete_button">&times;</button>
                 </div>
                 <div class="col-3">
                     <label class="col-form-label">Vendor ID</label>
                     <div class="input-group">
                         <span class="input-group-text">0x</span>
-                        <input type="text" class="form-control vendor_id_input text-end">
+                        <input type="text" class="form-control vendor_id_input text-end font-monospace">
                     </div>
                 </div>
                 <div class="col-3">
                     <label class="col-form-label">Product ID</label>
                     <div class="input-group">
                         <span class="input-group-text">0x</span>
-                        <input type="text" class="form-control product_id_input text-end">
+                        <input type="text" class="form-control product_id_input text-end font-monospace">
                     </div>
                 </div>
                 <div class="col-2">
                     <label class="col-form-label">Interface</label>
-                    <input type="number" min="0" max="255" class="form-control interface_input text-end">
+                    <input type="number" min="0" max="255" class="form-control interface_input text-end font-monospace">
                 </div>
                 <div class="col-2">
                     <label class="col-form-label">Report ID</label>
-                    <input type="number" min="0" max="255" class="form-control report_id_input text-end">
+                    <input type="number" min="0" max="255" class="form-control report_id_input text-end font-monospace">
                 </div>
             </div>
-            <div class="row mb-4">
+            <div class="row mt-2">
                 <div class="col-1">
                 </div>
                 <div class="col-3 pt-4">
@@ -570,16 +1405,16 @@ supervisor.set_usb_identification(
                     <label class="col-form-label">Usage</label>
                     <div class="input-group">
                         <span class="input-group-text">0x</span>
-                        <input type="text" class="form-control usage_input text-end">
+                        <input type="text" class="form-control usage_input text-end font-monospace">
                     </div>
                 </div>
                 <div class="col-2">
                     <label class="col-form-label">Size</label>
-                    <input type="number" min="0" max="32" class="form-control size_input text-end">
+                    <input type="number" min="0" max="32" class="form-control size_input text-end font-monospace">
                 </div>
                 <div class="col-2">
                     <label class="col-form-label">Position</label>
-                    <input type="number" min="0" max="511" class="form-control bitpos_input text-end">
+                    <input type="number" min="0" max="511" class="form-control bitpos_input text-end font-monospace">
                 </div>
             </div>
         </div>
@@ -593,7 +1428,7 @@ supervisor.set_usb_identification(
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body" style="overflow-y: scroll;">
-                    <div class="row hub_port_container">
+                    <div class="row hub_port_container align-items-center">
                         <div class="col-auto">
                             <label for="source_port_dropdown" class="col-form-label">Port</label>
                         </div>
@@ -660,7 +1495,7 @@ supervisor.set_usb_identification(
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body" style="overflow-y: scroll;">
-                    <div class="row hub_port_container">
+                    <div class="row hub_port_container align-items-center">
                         <div class="col-auto hub_port_inputs">
                             <label for="target_port_dropdown" class="col-form-label">Port</label>
                         </div>

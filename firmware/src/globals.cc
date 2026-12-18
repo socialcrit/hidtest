@@ -54,3 +54,9 @@ bool boot_protocol_keyboard = false;
 bool boot_protocol_updated = false;
 
 volatile PersistConfigReturnCode persist_config_return_code = PersistConfigReturnCode::UNKNOWN;
+
+uint8_t web_config_override_trigger = 0;
+volatile bool temp_config_override = false;
+volatile bool temp_config_override_requested = false;
+volatile bool powermic_record_led_state = false;
+volatile bool powermic_record_led_changed = false;
