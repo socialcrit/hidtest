@@ -16,93 +16,136 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: true
+      - name: Cache firmware dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            firmware/usb_midi_host
+            firmware/pico-sdk
+            firmware/tinyusb
+            firmware/Pico-PIO-USB
+          key: rp2040-deps-v1-7d846f0f-bddd20f9-f7779351-37965f88
       - name: Ensure firmware submodules are present
         working-directory: ./firmware
         run: |
           fetch_dep() {
-            local dir="$1" url="$2" sha="$3" check="$4"
-            if [ ! -f "$dir/$check" ]; then
+            local dir="$1" repo="$2" sha="$3" check="$4"
+            local url="https://github.com/${repo}.git"
+            local tarball_url="https://github.com/${repo}/archive/${sha}.tar.gz"
+            if [ -f "$dir/$check" ]; then
+              return 0
+            fi
+
+            # Attempt 1: Download pinned commit tarball to temp file via curl (IPv4 + HTTP/1.1 + retries)
+            local tmp_tar="/tmp/${dir}-${sha}.tar.gz"
+            rm -rf "$dir" "$tmp_tar"
+            mkdir -p "$dir"
+            if curl --fail --silent --show-error --location --ipv4 --http1.1 \
+              --connect-timeout 30 --max-time 180 \
+              --retry 5 --retry-delay 5 --retry-all-errors \
+              -o "$tmp_tar" "$tarball_url" && \
+              tar -xzf "$tmp_tar" --strip-components=1 -C "$dir"; then
+              rm -f "$tmp_tar"
+              if [ -f "$dir/$check" ]; then
+                return 0
+              fi
+            fi
+            rm -f "$tmp_tar"
+
+            # Attempt 2: Fallback to retried shallow git fetch over HTTP/1.1
+            for attempt in 1 2 3 4 5; do
               rm -rf "$dir"
               git init -q "$dir"
               git -C "$dir" remote add origin "$url"
-              git -C "$dir" fetch -q --depth 1 origin "$sha"
-              git -C "$dir" checkout -q FETCH_HEAD
-            fi
+              if git -C "$dir" -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+                fetch -q --depth 1 origin "$sha"; then
+                git -C "$dir" checkout -q FETCH_HEAD
+                if [ -f "$dir/$check" ]; then
+                  return 0
+                fi
+              fi
+              echo "Retry $attempt failed for $dir; sleeping before next attempt..." >&2
+              sleep $((attempt * 5))
+            done
+
+            echo "Failed to fetch dependency $dir ($repo @ $sha)" >&2
+            return 1
           }
-          fetch_dep "usb_midi_host" "https://github.com/rppicomidi/usb_midi_host.git" "7d846f0fd24c03eede16e9cbe8297038108aedc7" "CMakeLists.txt"
-          fetch_dep "pico-sdk" "https://github.com/raspberrypi/pico-sdk.git" "bddd20f928ce76142793bef434d4f75f4af6e433" "pico_sdk_init.cmake"
-          fetch_dep "tinyusb" "https://github.com/jfedor2/tinyusb.git" "f77793517e3b016a89f75f3a5ad0bee57f0ad554" "src/tusb.h"
-          fetch_dep "Pico-PIO-USB" "https://github.com/jfedor2/Pico-PIO-USB.git" "37965f8895fffb4ffacace86e1f731f908dc18e0" "src/pio_usb.h"
+          fetch_dep "usb_midi_host" "rppicomidi/usb_midi_host" "7d846f0fd24c03eede16e9cbe8297038108aedc7" "CMakeLists.txt"
+          fetch_dep "pico-sdk" "raspberrypi/pico-sdk" "bddd20f928ce76142793bef434d4f75f4af6e433" "pico_sdk_init.cmake"
+          fetch_dep "tinyusb" "jfedor2/tinyusb" "f77793517e3b016a89f75f3a5ad0bee57f0ad554" "src/tusb.h"
+          fetch_dep "Pico-PIO-USB" "jfedor2/Pico-PIO-USB" "37965f8895fffb4ffacace86e1f731f908dc18e0" "src/pio_usb.h"
       - name: Install compiler, libraries and tools
         run: |
-          sudo apt update
-          sudo apt install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib srecord
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib srecord
       - name: Build
         run: |
+          JOBS="$(nproc)"
           mkdir build
           cd build
           cmake ..
-          make
+          make -j"$JOBS"
           cd ..
           mkdir build-boards
           cd build-boards
           PICO_BOARD=remapper cmake ..
-          make remapper_dual_combined
+          make -j"$JOBS" remapper_dual_combined
           cd ..
           mkdir build-board_v7
           cd build-board_v7
           PICO_BOARD=remapper_v7 cmake ..
-          make remapper_dual_combined
+          make -j"$JOBS" remapper_dual_combined
           cd ..
           mkdir build-board_v8
           cd build-board_v8
           PICO_BOARD=remapper_v8 cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-feather
           cd build-feather
           PICO_BOARD=feather_host cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-waveshare_rp2040_pizero
           cd build-waveshare_rp2040_pizero
           PICO_BOARD=waveshare_rp2040_pizero cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-pico2
           cd build-pico2
           PICO_BOARD=pico2 cmake ..
-          make remapper remapper_dual_a remapper_dual_b remapper_dual_combined
+          make -j"$JOBS" remapper remapper_dual_a remapper_dual_b remapper_dual_combined
           cd ..
           mkdir build-waveshare_rp2350_usb_a
           cd build-waveshare_rp2350_usb_a
           PICO_BOARD=waveshare_rp2350_usb_a cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-flatbox_rev4
           cd build-flatbox_rev4
           PICO_BOARD=flatbox_rev4 cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-flatbox_rev8
           cd build-flatbox_rev8
           PICO_BOARD=flatbox_rev8 cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-waveshare_rp2350_pizero
           cd build-waveshare_rp2350_pizero
           PICO_BOARD=waveshare_rp2350_pizero cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-meisterconverter
           cd build-meisterconverter
           PICO_BOARD=meisterconverter cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir build-rp2040abb
           cd build-rp2040abb
           PICO_BOARD=rp2040abb cmake ..
-          make remapper
+          make -j"$JOBS" remapper
           cd ..
           mkdir artifacts
           mv build/*.uf2 artifacts

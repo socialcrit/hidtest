@@ -4,34 +4,40 @@ function(ensure_dependency DIR_NAME REPO_URL COMMIT_SHA CHECK_FILE)
     set(DEP_PATH "${CMAKE_CURRENT_LIST_DIR}/${DIR_NAME}")
     if(NOT EXISTS "${DEP_PATH}/${CHECK_FILE}")
         message(STATUS "Fetching ${DIR_NAME} (${COMMIT_SHA}) from ${REPO_URL}...")
-        file(REMOVE_RECURSE "${DEP_PATH}")
-        execute_process(
-            COMMAND git init -q "${DEP_PATH}"
-            RESULT_VARIABLE GIT_RESULT
-        )
-        execute_process(
-            COMMAND git -C "${DEP_PATH}" remote add origin "${REPO_URL}"
-            RESULT_VARIABLE GIT_RESULT
-        )
-        execute_process(
-            COMMAND git -C "${DEP_PATH}" fetch -q --depth 1 origin "${COMMIT_SHA}"
-            RESULT_VARIABLE GIT_RESULT
-        )
-        if(NOT GIT_RESULT EQUAL 0)
+        foreach(ATTEMPT RANGE 1 3)
+            file(REMOVE_RECURSE "${DEP_PATH}")
             execute_process(
-                COMMAND git -C "${DEP_PATH}" fetch -q origin
+                COMMAND git init -q "${DEP_PATH}"
                 RESULT_VARIABLE GIT_RESULT
             )
             execute_process(
-                COMMAND git -C "${DEP_PATH}" checkout -q "${COMMIT_SHA}"
+                COMMAND git -C "${DEP_PATH}" remote add origin "${REPO_URL}"
                 RESULT_VARIABLE GIT_RESULT
             )
-        else()
             execute_process(
-                COMMAND git -C "${DEP_PATH}" checkout -q FETCH_HEAD
+                COMMAND git -C "${DEP_PATH}" -c http.version=HTTP/1.1 fetch -q --depth 1 origin "${COMMIT_SHA}"
                 RESULT_VARIABLE GIT_RESULT
             )
-        endif()
+            if(GIT_RESULT EQUAL 0)
+                execute_process(
+                    COMMAND git -C "${DEP_PATH}" checkout -q FETCH_HEAD
+                    RESULT_VARIABLE GIT_RESULT
+                )
+            else()
+                execute_process(
+                    COMMAND git -C "${DEP_PATH}" -c http.version=HTTP/1.1 fetch -q origin
+                    RESULT_VARIABLE GIT_RESULT
+                )
+                execute_process(
+                    COMMAND git -C "${DEP_PATH}" checkout -q "${COMMIT_SHA}"
+                    RESULT_VARIABLE GIT_RESULT
+                )
+            endif()
+            if(EXISTS "${DEP_PATH}/${CHECK_FILE}")
+                break()
+            endif()
+            message(WARNING "Attempt ${ATTEMPT} failed to fetch ${DIR_NAME}, retrying...")
+        endforeach()
         if(NOT EXISTS "${DEP_PATH}/${CHECK_FILE}")
             message(FATAL_ERROR "Failed to fetch dependency ${DIR_NAME} from ${REPO_URL}")
         endif()
