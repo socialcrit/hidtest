@@ -10431,7 +10431,7 @@ const examples = [
         }
     },
     {
-        'description': 'Nuance PowerMic II Strict (0554:1001, No Web Config — PowerScribe recommended): maps mouse buttons to PowerMic Dictate/Tab/Sign/Transcribe, mirrors PowerScribe Recording LED to GPIO 15, and maps Button 8 to Open Web Config Mode (or press LCtrl+RCtrl+LShift+Esc)',
+        'description': 'Nuance PowerMic II Full Composite (Mode 8 — USB Audio + MI_03, PowerScribe One recommended): maps mouse buttons to PowerMic Dictate/Tab/Sign/Transcribe, mirrors PowerScribe Recording LED to GPIO 15, and maps Button 8 to Open Web Config Mode (or tap RP2040 BOOTSEL button)',
         'config': {
             "version": 18,
             "unmapped_passthrough_layers": [
@@ -10448,7 +10448,7 @@ const examples = [
             "tap_hold_threshold": 200000,
             "gpio_debounce_time_ms": 5,
             "interval_override": 0,
-            "our_descriptor_number": 7,
+            "our_descriptor_number": 8,
             "ignore_auth_dev_inputs": false,
             "macro_entry_duration": 1,
             "gpio_output_mode": 0,

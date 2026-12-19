@@ -60,3 +60,4 @@ volatile bool temp_config_override = false;
 volatile bool temp_config_override_requested = false;
 volatile bool powermic_record_led_state = false;
 volatile bool powermic_record_led_changed = false;
+uint8_t last_powermic_input_report[3] = { 0, 0, 0 };

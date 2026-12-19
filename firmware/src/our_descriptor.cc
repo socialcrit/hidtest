@@ -707,6 +707,52 @@ const uint8_t host_report_descriptor_kb_mouse_strict[] = {
     0xC0,                         // End Collection
 };
 
+const uint32_t host_report_descriptor_kb_mouse_strict_length = sizeof(host_report_descriptor_kb_mouse_strict);
+
+// Host-facing Interface 0 descriptor for Strict PowerMic Mode 7:
+// Pure Keyboard ONLY (exact qmk-dictation-hid 2-interface parity: no Mouse, no Resolution Multiplier,
+// no Consumer Control, no Pedal/PowerMic internal collections).
+const uint8_t host_report_descriptor_kb_strict[] = {
+    0x05, 0x01,                // Usage Page (Generic Desktop Ctrls)
+    0x09, 0x06,                // Usage (Keyboard)
+    0xA1, 0x01,                // Collection (Application)
+    0x85, REPORT_ID_KEYBOARD,  //   Report ID (REPORT_ID_KEYBOARD)
+    0x05, 0x07,                //   Usage Page (Kbrd/Keypad)
+    0x19, 0xE0,                //   Usage Minimum (0xE0)
+    0x29, 0xE7,                //   Usage Maximum (0xE7)
+    0x15, 0x00,                //   Logical Minimum (0)
+    0x25, 0x01,                //   Logical Maximum (1)
+    0x75, 0x01,                //   Report Size (1)
+    0x95, 0x08,                //   Report Count (8)
+    0x81, 0x02,                //   Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
+    0x19, 0x04,                //   Usage Minimum (0x04)
+    0x29, 0x73,                //   Usage Maximum (0x73)
+    0x95, 0x70,                //   Report Count (112)
+    0x81, 0x02,                //   Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
+    0x19, 0x87,                //   Usage Minimum (0x87)
+    0x29, 0x8B,                //   Usage Maximum (0x8B)
+    0x95, 0x05,                //   Report Count (5)
+    0x81, 0x02,                //   Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
+    0x09, 0x90,                //   Usage (0x90)
+    0x09, 0x91,                //   Usage (0x91)
+    0x95, 0x02,                //   Report Count (2)
+    0x81, 0x02,                //   Input (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
+    0x95, 0x01,                //   Report Count (1)
+    0x81, 0x03,                //   Input (Const,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
+    0x85, REPORT_ID_LEDS,      //   Report ID (REPORT_ID_LEDS)
+    0x05, 0x08,                //   Usage Page (LEDs)
+    0x95, 0x05,                //   Report Count (5)
+    0x19, 0x01,                //   Usage Minimum (Num Lock)
+    0x29, 0x05,                //   Usage Maximum (Kana)
+    0x91, 0x02,                //   Output (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position,Non-volatile)
+    0x95, 0x01,                //   Report Count (1)
+    0x75, 0x03,                //   Report Size (3)
+    0x91, 0x03,                //   Output (Const,Var,Abs,No Wrap,Linear,Preferred State,No Null Position,Non-volatile)
+    0xC0,                      // End Collection
+};
+
+const uint32_t host_report_descriptor_kb_strict_length = sizeof(host_report_descriptor_kb_strict);
+
 const uint8_t our_report_descriptor_horipad[] = {
     0x05, 0x01,        // Usage Page (Generic Desktop Ctrls)
     0x09, 0x05,        // Usage (Game Pad)
@@ -1215,6 +1261,21 @@ const our_descriptor_def_t our_descriptors[] = {
     },
     {
         .idx = 7,
+        .descriptor = our_report_descriptor_kb_mouse,
+        .descriptor_length = sizeof(our_report_descriptor_kb_mouse),
+        .vid = 0x0554,
+        .pid = 0x1001,
+        .bcd_device = 0x0204,
+        .host_descriptor = host_report_descriptor_kb_strict,
+        .host_descriptor_length = sizeof(host_report_descriptor_kb_strict),
+        .handle_received_report = do_handle_received_report,
+        .handle_get_report = kb_mouse_handle_get_report,
+        .handle_set_report = kb_mouse_handle_set_report,
+        .set_report_synchronous = kb_mouse_set_report_synchronous,
+        .should_cause_wakeup = kb_mouse_should_cause_wakeup,
+    },
+    {
+        .idx = 8,
         .descriptor = our_report_descriptor_kb_mouse,
         .descriptor_length = sizeof(our_report_descriptor_kb_mouse),
         .vid = 0x0554,

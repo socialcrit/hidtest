@@ -74,5 +74,6 @@ extern volatile bool temp_config_override;
 extern volatile bool temp_config_override_requested;
 extern volatile bool powermic_record_led_state;
 extern volatile bool powermic_record_led_changed;
+extern uint8_t last_powermic_input_report[3];
 
 #endif

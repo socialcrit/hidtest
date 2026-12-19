@@ -124,7 +124,7 @@ std::unordered_map<uint8_t, uint8_t> hub_ports;  // dev_addr -> hub_port
 uint16_t active_ports_mask = 0;
 
 uint8_t dpad_state = 0;
-static int32_t* web_config_chord_ptrs[4] = { NULL, NULL, NULL, NULL };
+static int32_t* web_config_chord_ptrs[5] = { NULL, NULL, NULL, NULL, NULL };
 
 inline int32_t handle_scroll(map_source_t& map_source, uint32_t target_usage, int32_t movement, uint64_t now) {
     // movement is always non-zero
@@ -607,14 +607,14 @@ void set_mapping_from_config() {
         }
     }
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         web_config_chord_ptrs[i] = NULL;
     }
-    if (our_descriptor->idx == 7) {
-        // Reserve input state slots for Left Ctrl + Right Ctrl + Left Shift + Escape
-        // so Mode 7 Web Config recovery works even if keys are remapped or passthrough is off.
-        const uint32_t chord_usages[4] = { 0x000700E0, 0x000700E4, 0x000700E1, 0x00070029 };
-        for (int i = 0; i < 4; i++) {
+    if (is_strict_powermic_descriptor(our_descriptor->idx)) {
+        // Reserve input state slots for Left Ctrl, Right Ctrl, Left Shift, Escape, Left Alt
+        // so Strict PowerMic (Modes 7 & 8) Web Config recovery chords work even if remapped.
+        const uint32_t chord_usages[5] = { 0x000700E0, 0x000700E4, 0x000700E1, 0x00070029, 0x000700E2 };
+        for (int i = 0; i < 5; i++) {
             if (assign_state_slot(chord_usages[i], 0, false)) {
                 web_config_chord_ptrs[i] = get_state_ptr(chord_usages[i], 0);
             }
@@ -1395,12 +1395,13 @@ void process_mapping(bool auto_repeat) {
         }
     }
 
-    if ((our_descriptor->idx == 7) && !temp_config_override) {
-        bool chord_held = (web_config_chord_ptrs[0] != NULL) && (*web_config_chord_ptrs[0] != 0) &&
-                          (web_config_chord_ptrs[1] != NULL) && (*web_config_chord_ptrs[1] != 0) &&
-                          (web_config_chord_ptrs[2] != NULL) && (*web_config_chord_ptrs[2] != 0) &&
-                          (web_config_chord_ptrs[3] != NULL) && (*web_config_chord_ptrs[3] != 0);
-        if ((web_config_override_trigger != 0) || chord_held) {
+    if (is_strict_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
+        bool base_held = (web_config_chord_ptrs[0] != NULL) && (*web_config_chord_ptrs[0] != 0) &&
+                         (web_config_chord_ptrs[2] != NULL) && (*web_config_chord_ptrs[2] != 0) &&
+                         (web_config_chord_ptrs[3] != NULL) && (*web_config_chord_ptrs[3] != 0);
+        bool chord_ctrl_ctrl = base_held && (web_config_chord_ptrs[1] != NULL) && (*web_config_chord_ptrs[1] != 0);
+        bool chord_ctrl_alt = base_held && (web_config_chord_ptrs[4] != NULL) && (*web_config_chord_ptrs[4] != 0);
+        if ((web_config_override_trigger != 0) || chord_ctrl_ctrl || chord_ctrl_alt) {
             temp_config_override_requested = true;
         }
     }
@@ -1485,25 +1486,33 @@ bool send_report(send_report_t do_send_report) {
 
     bool sent = false;
     if (our_descriptor == &our_descriptors[our_descriptor_number]) {
+        uint8_t pm_itf = pedal_or_powermic_hid_itf(our_descriptor->idx, temp_config_override);
+        uint8_t main_itf = main_hid_itf(our_descriptor->idx, temp_config_override);
         if (report_id == REPORT_ID_PEDAL) {
             if (!is_powermic_descriptor(our_descriptor->idx)) {
                 uint8_t pedal_report[3] = { 0, outgoing_reports[or_head][1], outgoing_reports[or_head][2] };
-                sent = do_send_report(0, pedal_report, report_sizes[report_id] + 1);
+                sent = do_send_report(pm_itf, pedal_report, report_sizes[report_id] + 1);
             } else {
                 sent = true;
             }
         } else if (report_id == REPORT_ID_POWERMIC) {
             if (is_powermic_descriptor(our_descriptor->idx)) {
                 uint8_t powermic_report[4] = { 0, outgoing_reports[or_head][1], outgoing_reports[or_head][2], outgoing_reports[or_head][3] };
-                sent = do_send_report(0, powermic_report, report_sizes[report_id] + 1);
+                last_powermic_input_report[0] = outgoing_reports[or_head][1];
+                last_powermic_input_report[1] = outgoing_reports[or_head][2];
+                last_powermic_input_report[2] = outgoing_reports[or_head][3];
+                sent = do_send_report(pm_itf, powermic_report, report_sizes[report_id] + 1);
             } else {
                 sent = true;
             }
         } else if ((report_id == REPORT_ID_CONSUMER) && is_powermic_descriptor(our_descriptor->idx)) {
-            // Strict PowerMic Interface 1 exposes Keyboard + Mouse only (no Consumer Control collection)
+            // Strict PowerMic main HID interface omits Consumer Control
+            sent = true;
+        } else if ((report_id == REPORT_ID_MOUSE) && is_powermic_kb_only_descriptor(our_descriptor->idx) && !temp_config_override) {
+            // Mode 7 exposes pure Keyboard only (no Mouse collection)
             sent = true;
         } else {
-            sent = do_send_report(1, outgoing_reports[or_head], report_sizes[report_id] + 1);
+            sent = do_send_report(main_itf, outgoing_reports[or_head], report_sizes[report_id] + 1);
         }
         if (!sent) {
             return false;
@@ -1522,7 +1531,7 @@ bool send_monitor_report(send_report_t do_send_report) {
     if ((monitor_usages_queued == 0) || suspended) {
         return false;
     }
-    if ((our_descriptor->idx == 7) && !temp_config_override) {
+    if (is_strict_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
         monitor_usages_queued = 0;
         return false;
     }

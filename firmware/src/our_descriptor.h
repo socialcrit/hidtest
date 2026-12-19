@@ -19,10 +19,34 @@
 
 #define MAX_INPUT_REPORT_ID 10
 
-#define NOUR_DESCRIPTORS 8
+#define NOUR_DESCRIPTORS 9
 
 inline bool is_powermic_descriptor(uint8_t idx) {
-    return (idx == 6) || (idx == 7);
+    return (idx == 6) || (idx == 7) || (idx == 8);
+}
+
+inline bool is_strict_powermic_descriptor(uint8_t idx) {
+    return (idx == 7) || (idx == 8);
+}
+
+inline bool is_powermic_kb_only_descriptor(uint8_t idx) {
+    return (idx == 7);
+}
+
+inline bool is_powermic_audio_composite_descriptor(uint8_t idx) {
+    return (idx == 8);
+}
+
+// TinyUSB HID instance index (ordinal among HID interfaces in the active configuration):
+// Mode 7 (!override): Interface 0 = Strict Keyboard (hid_id 0), Interface 1 = PowerMic II (hid_id 1)
+// Mode 8 (!override): Interfaces 0-2 = UAC1 Audio, Interface 3 = PowerMic II (hid_id 0), Interface 4 = KB/Mouse (hid_id 1)
+// Modes 0-6 & recovery override: Interface 0 = Pedal/PowerMic (hid_id 0), Interface 1 = Main HID (hid_id 1), Interface 2 = Web Config (hid_id 2)
+inline uint8_t pedal_or_powermic_hid_itf(uint8_t idx, bool config_override) {
+    return ((idx == 7) && !config_override) ? 1 : 0;
+}
+
+inline uint8_t main_hid_itf(uint8_t idx, bool config_override) {
+    return ((idx == 7) && !config_override) ? 0 : 1;
 }
 
 typedef void (*device_connected_t)(uint16_t interface, uint16_t vid, uint16_t pid);
@@ -70,6 +94,12 @@ extern const uint32_t pedal_report_descriptor_length;
 
 extern const uint8_t powermic_report_descriptor[];
 extern const uint32_t powermic_report_descriptor_length;
+
+extern const uint8_t host_report_descriptor_kb_strict[];
+extern const uint32_t host_report_descriptor_kb_strict_length;
+
+extern const uint8_t host_report_descriptor_kb_mouse_strict[];
+extern const uint32_t host_report_descriptor_kb_mouse_strict_length;
 
 extern const uint8_t config_report_descriptor[];
 extern const uint32_t config_report_descriptor_length;

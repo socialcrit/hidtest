@@ -683,6 +683,7 @@ Object.assign(usages[4], common_target_usages);
 Object.assign(usages[5], common_target_usages);
 usages[1] = usages[0]; // absolute mouse & keyboard is the same as regular mouse & keyboard
 usages[6] = usages[0]; // Nuance PowerMic II + mouse & keyboard (with Web Config)
-usages[7] = usages[0]; // Nuance PowerMic II Strict (No Web Config)
+usages[7] = usages[0]; // Nuance PowerMic II Strict — Keyboard + PowerMic only (No Web Config)
+usages[8] = usages[0]; // Nuance PowerMic II Full Composite — USB Audio + MI_03 (PowerScribe One)
 
 export default usages;

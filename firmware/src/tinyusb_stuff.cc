@@ -26,6 +26,7 @@
 
 #include <cstring>
 #include <tusb.h>
+#include <device/usbd_pvt.h>
 
 #include "activity_led.h"
 #include "config.h"
@@ -38,18 +39,195 @@
 #define USB_VID 0x05F3
 #define USB_PID 0x00FF
 
+// Fresh temporary USB identity used when recovering Web Config from Strict PowerMic Modes 7 & 8
+// so Windows never serves a stale cached 0554:1001 composite descriptor without MI_02.
+#define RECOVERY_USB_VID 0xCAFE
+#define RECOVERY_USB_PID 0xBAF2
+
 enum {
-    ITF_NUM_PEDAL = 0,   // Interface 0: VEC Foot Pedal or PowerMic II (no Report ID)
-    ITF_NUM_HID,         // Interface 1: Keyboard / Mouse
-    ITF_NUM_CONFIG,      // Interface 2: Web Config (0xFF00) - omitted in Strict Mode 7
+    ITF_NUM_PEDAL = 0,   // Interface 0: VEC Foot Pedal or PowerMic II (Modes 0-6 & recovery)
+    ITF_NUM_HID,         // Interface 1: Keyboard / Mouse (Modes 0-6 & recovery)
+    ITF_NUM_CONFIG,      // Interface 2: Web Config (0xFF00) - omitted in Strict Modes 7 & 8
     ITF_NUM_TOTAL
 };
 
-#define EPNUM_PEDAL   0x81
-#define EPNUM_HID     0x82
-#define EPNUM_CONFIG  0x83
+#define EPNUM_PEDAL      0x81
+#define EPNUM_HID        0x82
+#define EPNUM_CONFIG     0x83
+#define EPNUM_AUDIO_OUT  0x04
+#define EPNUM_AUDIO_IN   0x84
 
 static uint8_t powermic_feature_report[39] = { 0 };
+
+// Minimal USB Audio Class 1.0 (UAC1) stub driver for Mode 8 (Full Composite PowerMic II).
+// Exposes genuine-layout Audio Control (Itf 0) + Speaker (Itf 1) + Microphone (Itf 2) so
+// Windows usbaudio.sys binds and places PowerMic II HID at MI_03 (Interface 3).
+// Endpoints 0x04 and 0x84 are opened ONCE in uac1_open() and never closed on SET_INTERFACE
+// to avoid RP2040 USB DPRAM buffer exhaustion (dcd_rp2040 next_buffer_ptr).
+CFG_TUSB_MEM_SECTION CFG_TUSB_MEM_ALIGN static uint8_t uac1_ctrl_buf[8] = { 0 };
+CFG_TUSB_MEM_SECTION CFG_TUSB_MEM_ALIGN static uint8_t uac1_spk_buf[32] = { 0 };
+CFG_TUSB_MEM_SECTION CFG_TUSB_MEM_ALIGN static uint8_t uac1_mic_silence[32] = { 0 };
+CFG_TUSB_MEM_SECTION CFG_TUSB_MEM_ALIGN static uint8_t uac1_alt_setting[3] = { 0, 0, 0 };
+static bool uac1_spk_streaming = false;
+static bool uac1_mic_streaming = false;
+static bool uac1_spk_active = false;
+static bool uac1_mic_active = false;
+
+static void uac1_reset_state() {
+    uac1_alt_setting[0] = 0;
+    uac1_alt_setting[1] = 0;
+    uac1_alt_setting[2] = 0;
+    uac1_spk_streaming = false;
+    uac1_mic_streaming = false;
+    uac1_spk_active = false;
+    uac1_mic_active = false;
+    memset(uac1_mic_silence, 0, sizeof(uac1_mic_silence));
+}
+
+static void uac1_init(void) {
+    uac1_reset_state();
+}
+
+static bool uac1_deinit(void) {
+    uac1_reset_state();
+    return true;
+}
+
+static void uac1_reset(uint8_t rhport) {
+    (void) rhport;
+    uac1_reset_state();
+}
+
+static uint16_t uac1_open(uint8_t rhport, tusb_desc_interface_t const* desc_intf, uint16_t max_len) {
+    if (desc_intf->bInterfaceClass != TUSB_CLASS_AUDIO) {
+        return 0;
+    }
+
+    uint8_t const itf_num = desc_intf->bInterfaceNumber;
+    uint8_t const* p_desc = (uint8_t const*) desc_intf;
+    uint8_t const* desc_end = p_desc + max_len;
+
+    p_desc = tu_desc_next(p_desc);
+    while (p_desc < desc_end) {
+        uint8_t desc_len = tu_desc_len(p_desc);
+        uint8_t desc_type = tu_desc_type(p_desc);
+        if (desc_len == 0) {
+            break;
+        }
+        if (desc_type == TUSB_DESC_INTERFACE) {
+            tusb_desc_interface_t const* next_itf = (tusb_desc_interface_t const*) p_desc;
+            if (next_itf->bInterfaceNumber != itf_num) {
+                break;
+            }
+        } else if (desc_type == TUSB_DESC_INTERFACE_ASSOCIATION) {
+            break;
+        } else if (desc_type == TUSB_DESC_ENDPOINT) {
+            tusb_desc_endpoint_t const* desc_ep = (tusb_desc_endpoint_t const*) p_desc;
+            TU_ASSERT(usbd_edpt_open(rhport, desc_ep), 0);
+        }
+        p_desc = tu_desc_next(p_desc);
+    }
+
+    return (uint16_t) (p_desc - (uint8_t const*) desc_intf);
+}
+
+static bool uac1_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const* request) {
+    if (request->bmRequestType_bit.type == TUSB_REQ_TYPE_STANDARD) {
+        uint8_t itf = (uint8_t) (request->wIndex & 0xFF);
+        if (request->bRequest == TUSB_REQ_GET_INTERFACE) {
+            if (stage == CONTROL_STAGE_SETUP) {
+                if (itf >= 3) {
+                    return false;
+                }
+                return tud_control_xfer(rhport, request, &uac1_alt_setting[itf], 1);
+            }
+            return true;
+        }
+        if (request->bRequest == TUSB_REQ_SET_INTERFACE) {
+            if (stage == CONTROL_STAGE_SETUP) {
+                uint8_t alt = (uint8_t) (request->wValue & 0xFF);
+                if (itf >= 3) {
+                    return false;
+                }
+                if ((itf == 0) && (alt != 0)) {
+                    return false;
+                }
+                if ((itf > 0) && (alt > 1)) {
+                    return false;
+                }
+                uac1_alt_setting[itf] = alt;
+                if (itf == 1) {
+                    uac1_spk_streaming = (alt == 1);
+                    if (uac1_spk_streaming && !uac1_spk_active && !usbd_edpt_busy(rhport, EPNUM_AUDIO_OUT)) {
+                        uac1_spk_active = usbd_edpt_xfer(rhport, EPNUM_AUDIO_OUT, uac1_spk_buf, sizeof(uac1_spk_buf));
+                    }
+                } else if (itf == 2) {
+                    uac1_mic_streaming = (alt == 1);
+                    if (uac1_mic_streaming && !uac1_mic_active && !usbd_edpt_busy(rhport, EPNUM_AUDIO_IN)) {
+                        uac1_mic_active = usbd_edpt_xfer(rhport, EPNUM_AUDIO_IN, uac1_mic_silence, sizeof(uac1_mic_silence));
+                    }
+                }
+                return tud_control_status(rhport, request);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    if (request->bmRequestType_bit.type == TUSB_REQ_TYPE_CLASS) {
+        if (stage == CONTROL_STAGE_SETUP) {
+            if (request->wLength == 0) {
+                return tud_control_status(rhport, request);
+            }
+            uint16_t len = (request->wLength <= sizeof(uac1_ctrl_buf)) ? request->wLength : sizeof(uac1_ctrl_buf);
+            if (request->bmRequestType_bit.direction == TUSB_DIR_IN) {
+                memset(uac1_ctrl_buf, 0, len);
+                return tud_control_xfer(rhport, request, uac1_ctrl_buf, len);
+            } else {
+                return tud_control_xfer(rhport, request, uac1_ctrl_buf, len);
+            }
+        }
+        return true;
+    }
+
+    return false;
+}
+
+static bool uac1_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes) {
+    (void) result;
+    (void) xferred_bytes;
+    if (ep_addr == EPNUM_AUDIO_OUT) {
+        uac1_spk_active = false;
+        if (uac1_spk_streaming && !usbd_edpt_busy(rhport, EPNUM_AUDIO_OUT)) {
+            uac1_spk_active = usbd_edpt_xfer(rhport, EPNUM_AUDIO_OUT, uac1_spk_buf, sizeof(uac1_spk_buf));
+        }
+        return true;
+    }
+    if (ep_addr == EPNUM_AUDIO_IN) {
+        uac1_mic_active = false;
+        if (uac1_mic_streaming && !usbd_edpt_busy(rhport, EPNUM_AUDIO_IN)) {
+            uac1_mic_active = usbd_edpt_xfer(rhport, EPNUM_AUDIO_IN, uac1_mic_silence, sizeof(uac1_mic_silence));
+        }
+        return true;
+    }
+    return true;
+}
+
+static usbd_class_driver_t const uac1_stub_driver = {
+    .name = "UAC1",
+    .init = uac1_init,
+    .deinit = uac1_deinit,
+    .reset = uac1_reset,
+    .open = uac1_open,
+    .control_xfer_cb = uac1_control_xfer_cb,
+    .xfer_cb = uac1_xfer_cb,
+    .sof = NULL,
+};
+
+extern "C" usbd_class_driver_t const* usbd_app_driver_get_cb(uint8_t* driver_count) {
+    *driver_count = 1;
+    return &uac1_stub_driver;
+}
 
 tusb_desc_device_t desc_device = {
     .bLength = sizeof(tusb_desc_device_t),
@@ -114,19 +292,62 @@ const uint8_t configuration_descriptor5[] = {
 };
 
 // Mode 6: Nuance PowerMic II + Strict Keyboard/Mouse + Web Config (3 interfaces)
+// Also used during temporary Web Config recovery override (with fresh CAFE:BAF2 VID/PID).
 const uint8_t configuration_descriptor6[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, 0, 100),
     TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[6].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, host_report_descriptor_kb_mouse_strict_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
     TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
-// Mode 7: Strict Nuance PowerMic II + Strict Keyboard/Mouse ONLY (2 interfaces, NO Web Config)
+// Mode 7: Strict Nuance PowerMic II — Keyboard + PowerMic ONLY (2 interfaces, NO Mouse, NO Web Config)
+// Matches socialcrit/qmk-dictation-hid interface layout: Itf 0 = Pure Keyboard, Itf 1 = PowerMic II HID.
 const uint8_t configuration_descriptor7[] = {
-    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[7].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN, 0, 100),
+    TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_KEYBOARD, host_report_descriptor_kb_strict_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(1, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
 };
+
+// Mode 8: Full Composite Nuance PowerMic II (PowerScribe One recommended, NO Web Config)
+// Interfaces 0-2: UAC1 Audio Control + Speaker OUT + Microphone IN (16kHz 16-bit mono PCM stub)
+// Interface 3 (MI_03): Exact 64-byte PowerMic II HID (TinyUSB hid_id 0)
+// Interface 4 (MI_04): Strict Keyboard + Mouse HID (TinyUSB hid_id 1)
+#define MODE8_CONFIG_TOTAL_LEN 224
+const uint8_t configuration_descriptor8[] = {
+    // Configuration Descriptor (9 bytes)
+    TUD_CONFIG_DESCRIPTOR(1, 5, 0, MODE8_CONFIG_TOTAL_LEN, 0, 100),
+
+    // Interface 0: UAC1 Audio Control (61 bytes)
+    9, TUSB_DESC_INTERFACE, 0, 0, 0, TUSB_CLASS_AUDIO, 0x01, 0x00, 0,
+    10, 0x24, 0x01, 0x00, 0x01, U16_TO_U8S_LE(52), 2, 1, 2,
+    12, 0x24, 0x02, 1, 0x01, 0x01, 0, 1, 0x00, 0x00, 0, 0,
+    9,  0x24, 0x03, 2, 0x01, 0x03, 0, 1, 0,
+    12, 0x24, 0x02, 3, 0x01, 0x02, 0, 1, 0x00, 0x00, 0, 0,
+    9,  0x24, 0x03, 4, 0x01, 0x01, 0, 3, 0,
+
+    // Interface 1: UAC1 Audio Streaming — Speaker OUT (52 bytes)
+    9,  TUSB_DESC_INTERFACE, 1, 0, 0, TUSB_CLASS_AUDIO, 0x02, 0x00, 0,
+    9,  TUSB_DESC_INTERFACE, 1, 1, 1, TUSB_CLASS_AUDIO, 0x02, 0x00, 0,
+    7,  0x24, 0x01, 1, 1, 0x01, 0x00,
+    11, 0x24, 0x02, 0x01, 1, 2, 16, 1, 0x80, 0x3E, 0x00,
+    9,  TUSB_DESC_ENDPOINT, EPNUM_AUDIO_OUT, 0x09, U16_TO_U8S_LE(32), 1, 0, 0,
+    7,  0x25, 0x01, 0x00, 0x00, 0x00, 0x00,
+
+    // Interface 2: UAC1 Audio Streaming — Microphone IN (52 bytes)
+    9,  TUSB_DESC_INTERFACE, 2, 0, 0, TUSB_CLASS_AUDIO, 0x02, 0x00, 0,
+    9,  TUSB_DESC_INTERFACE, 2, 1, 1, TUSB_CLASS_AUDIO, 0x02, 0x00, 0,
+    7,  0x24, 0x01, 4, 1, 0x01, 0x00,
+    11, 0x24, 0x02, 0x01, 1, 2, 16, 1, 0x80, 0x3E, 0x00,
+    9,  TUSB_DESC_ENDPOINT, EPNUM_AUDIO_IN, 0x05, U16_TO_U8S_LE(32), 1, 0, 0,
+    7,  0x25, 0x01, 0x00, 0x00, 0x00, 0x00,
+
+    // Interface 3 (MI_03): PowerMic II HID (25 bytes -> TinyUSB hid_id 0)
+    TUD_HID_DESCRIPTOR(3, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
+
+    // Interface 4 (MI_04): Strict Keyboard + Mouse HID (25 bytes -> TinyUSB hid_id 1)
+    TUD_HID_DESCRIPTOR(4, 0, HID_ITF_PROTOCOL_KEYBOARD, host_report_descriptor_kb_mouse_strict_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+};
+static_assert(sizeof(configuration_descriptor8) == MODE8_CONFIG_TOTAL_LEN, "configuration_descriptor8 length mismatch");
 
 const uint8_t* configuration_descriptors[] = {
     configuration_descriptor0,
@@ -137,7 +358,9 @@ const uint8_t* configuration_descriptors[] = {
     configuration_descriptor5,
     configuration_descriptor6,
     configuration_descriptor7,
+    configuration_descriptor8,
 };
+static_assert(sizeof(configuration_descriptors) / sizeof(configuration_descriptors[0]) == NOUR_DESCRIPTORS, "configuration_descriptors count mismatch");
 
 char const* string_desc_arr[] = {
     (const char[]){ 0x09, 0x04 },  // 0: is supported language is English (0x0409)
@@ -149,9 +372,22 @@ char const* string_desc_arr[] = {
 // Invoked when received GET DEVICE DESCRIPTOR
 // Application return pointer to descriptor
 uint8_t const* tud_descriptor_device_cb() {
-    desc_device.idVendor = (our_descriptor->vid != 0) ? our_descriptor->vid : USB_VID;
-    desc_device.idProduct = (our_descriptor->pid != 0) ? our_descriptor->pid : USB_PID;
-    desc_device.bcdDevice = our_descriptor->bcd_device;
+    if (temp_config_override) {
+        desc_device.bcdUSB = 0x0200;
+        desc_device.idVendor = RECOVERY_USB_VID;
+        desc_device.idProduct = RECOVERY_USB_PID;
+        desc_device.bcdDevice = 0x0100;
+    } else if (is_powermic_descriptor(our_descriptor->idx)) {
+        desc_device.bcdUSB = 0x0110;
+        desc_device.idVendor = our_descriptor->vid;
+        desc_device.idProduct = our_descriptor->pid;
+        desc_device.bcdDevice = our_descriptor->bcd_device;
+    } else {
+        desc_device.bcdUSB = 0x0200;
+        desc_device.idVendor = (our_descriptor->vid != 0) ? our_descriptor->vid : USB_VID;
+        desc_device.idProduct = (our_descriptor->pid != 0) ? our_descriptor->pid : USB_PID;
+        desc_device.bcdDevice = our_descriptor->bcd_device;
+    }
     return (uint8_t const*) &desc_device;
 }
 
@@ -159,7 +395,8 @@ uint8_t const* tud_descriptor_device_cb() {
 // Application return pointer to descriptor
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
-    if ((our_descriptor->idx == 7) && temp_config_override) {
+    (void) index;
+    if (is_strict_powermic_descriptor(our_descriptor->idx) && temp_config_override) {
         return configuration_descriptor6;
     }
     return configuration_descriptors[our_descriptor->idx];
@@ -169,9 +406,15 @@ uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
 // Application return pointer to descriptor
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const* tud_hid_descriptor_report_cb(uint8_t itf) {
-    if (itf == ITF_NUM_PEDAL) {
+    uint8_t pm_itf = pedal_or_powermic_hid_itf(our_descriptor->idx, temp_config_override);
+    uint8_t main_itf = main_hid_itf(our_descriptor->idx, temp_config_override);
+    if (itf == pm_itf) {
         return is_powermic_descriptor(our_descriptor->idx) ? powermic_report_descriptor : pedal_report_descriptor;
-    } else if (itf == ITF_NUM_HID) {
+    } else if (itf == main_itf) {
+        if (temp_config_override && is_powermic_kb_only_descriptor(our_descriptor->idx)) {
+            // Recovery override serves configuration_descriptor6 whose main interface expects host_report_descriptor_kb_mouse_strict
+            return host_report_descriptor_kb_mouse_strict;
+        }
         return (our_descriptor->host_descriptor != nullptr) ? our_descriptor->host_descriptor : our_descriptor->descriptor;
     } else if (itf == ITF_NUM_CONFIG) {
         return config_report_descriptor;
@@ -187,6 +430,7 @@ const char id_chars[33] = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
 // Invoked when received GET STRING DESCRIPTOR request
 // Application return pointer to descriptor, whose contents must exist long enough for transfer to complete
 uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
+    (void) langid;
     uint8_t chr_count;
 
     if (index == 0) {
@@ -200,7 +444,13 @@ uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
             return NULL;
 
         const char* str = string_desc_arr[index];
-        if (is_powermic_descriptor(our_descriptor->idx)) {
+        if (temp_config_override) {
+            if (index == 1) {
+                str = "HID Remapper";
+            } else if (index == 2) {
+                str = "HID Remapper Config";
+            }
+        } else if (is_powermic_descriptor(our_descriptor->idx)) {
             if (index == 1) {
                 str = "Dictaphone Corporation";
             } else if (index == 2) {
@@ -233,14 +483,25 @@ uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
 }
 
 uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t* buffer, uint16_t reqlen) {
-    if (itf == ITF_NUM_PEDAL) {
-        if (is_powermic_descriptor(our_descriptor->idx) && (report_type == HID_REPORT_TYPE_FEATURE)) {
-            uint16_t len = (reqlen < sizeof(powermic_feature_report)) ? reqlen : sizeof(powermic_feature_report);
-            memcpy(buffer, powermic_feature_report, len);
-            return len;
+    uint8_t pm_itf = pedal_or_powermic_hid_itf(our_descriptor->idx, temp_config_override);
+    uint8_t main_itf = main_hid_itf(our_descriptor->idx, temp_config_override);
+    if (itf == pm_itf) {
+        if (is_powermic_descriptor(our_descriptor->idx)) {
+            if (report_type == HID_REPORT_TYPE_FEATURE) {
+                uint16_t len = (reqlen < sizeof(powermic_feature_report)) ? reqlen : sizeof(powermic_feature_report);
+                memcpy(buffer, powermic_feature_report, len);
+                return len;
+            } else if (report_type == HID_REPORT_TYPE_INPUT) {
+                uint16_t len = (reqlen < sizeof(last_powermic_input_report)) ? reqlen : sizeof(last_powermic_input_report);
+                memcpy(buffer, last_powermic_input_report, len);
+                return len;
+            } else if ((report_type == HID_REPORT_TYPE_OUTPUT) && (reqlen >= 1)) {
+                buffer[0] = powermic_record_led_state ? 1 : 0;
+                return 1;
+            }
         }
         return 0;
-    } else if (itf == ITF_NUM_HID) {
+    } else if (itf == main_itf) {
         return handle_get_report0(report_id, buffer, reqlen);
     } else {
         return handle_get_report1(report_id, buffer, reqlen);
@@ -248,7 +509,9 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
 }
 
 void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t report_type, uint8_t const* buffer, uint16_t bufsize) {
-    if (itf == ITF_NUM_PEDAL) {
+    uint8_t pm_itf = pedal_or_powermic_hid_itf(our_descriptor->idx, temp_config_override);
+    uint8_t main_itf = main_hid_itf(our_descriptor->idx, temp_config_override);
+    if (itf == pm_itf) {
         if (is_powermic_descriptor(our_descriptor->idx)) {
             if ((report_type == HID_REPORT_TYPE_OUTPUT) && (bufsize >= 1)) {
                 bool led_on = (buffer[0] & 0x01) != 0;
@@ -260,7 +523,7 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
                 memcpy(powermic_feature_report, buffer, len);
             }
         }
-    } else if (itf == ITF_NUM_HID) {
+    } else if (itf == main_itf) {
         if ((report_id == 0) && (report_type == 0) && (bufsize > 0)) {
             report_id = buffer[0];
             buffer++;
@@ -273,12 +536,15 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
 
 void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
     printf("tud_hid_set_protocol_cb %d %d\n", instance, protocol);
-    boot_protocol_keyboard = (protocol == HID_PROTOCOL_BOOT);
-    boot_protocol_updated = true;
+    if (instance == main_hid_itf(our_descriptor->idx, temp_config_override)) {
+        boot_protocol_keyboard = (protocol == HID_PROTOCOL_BOOT);
+        boot_protocol_updated = true;
+    }
 }
 
 void tud_mount_cb() {
     reset_resolution_multiplier();
+    memset(last_powermic_input_report, 0, sizeof(last_powermic_input_report));
     if (powermic_record_led_state) {
         activity_led_set_override(false);
         powermic_record_led_state = false;
