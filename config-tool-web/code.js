@@ -134,6 +134,10 @@ const INT32 = Symbol('int32');
 let device = null;
 let source_modal = null;
 let target_modal = null;
+let overwrite_confirm_modal = null;
+let backup_modal = null;
+let device_config_loaded = false;
+let last_device_descriptor_number = null;
 let extra_usages = { 'source': [], 'target': [] };
 let config = {
     'version': CONFIG_VERSION,
@@ -180,6 +184,8 @@ let modal_return_mapping = null;
 let modal_return_element = null;
 
 const UI_PREFS_STORAGE_KEY = 'hid_remapper_ui_prefs_v1';
+const CONFIG_BACKUPS_STORAGE_KEY = 'hid_remapper_config_backups_v1';
+const MAX_CONFIG_BACKUPS = 10;
 const MIN_VISIBLE_LAYERS = 4;
 const ui_state = {
     visible_layers: MIN_VISIBLE_LAYERS,
@@ -201,12 +207,22 @@ document.addEventListener("DOMContentLoaded", function () {
 
     document.getElementById("open_device").addEventListener("click", open_device);
     document.getElementById("load_from_device").addEventListener("click", load_from_device);
-    document.getElementById("save_to_device").addEventListener("click", save_to_device);
+    document.getElementById("save_to_device").addEventListener("click", () => save_to_device());
     document.getElementById("add_mapping").addEventListener("click", add_mapping_onclick);
     document.getElementById("add_first_mapping_btn").addEventListener("click", add_mapping_onclick);
     document.getElementById("reset_filters_btn").addEventListener("click", reset_mapping_filters);
     document.getElementById("download_json").addEventListener("click", download_json);
     document.getElementById("upload_json").addEventListener("click", upload_json);
+    document.getElementById("restore_backup_btn").addEventListener("click", open_backup_modal);
+    document.getElementById("info_notice_close").addEventListener("click", clear_info_notice);
+    document.getElementById("overwrite_confirm_load_btn").addEventListener("click", () => {
+        if (overwrite_confirm_modal) overwrite_confirm_modal.hide();
+        load_from_device();
+    });
+    document.getElementById("overwrite_confirm_force_btn").addEventListener("click", () => {
+        if (overwrite_confirm_modal) overwrite_confirm_modal.hide();
+        save_to_device({ force_overwrite: true });
+    });
     document.getElementById("flash_firmware").addEventListener("click", flash_firmware);
     document.getElementById("flash_b_side").addEventListener("click", flash_b_side);
     document.getElementById("pair_new_device").addEventListener("click", pair_new_device);
@@ -306,6 +322,8 @@ document.addEventListener("DOMContentLoaded", function () {
     setup_examples();
     source_modal = new bootstrap.Modal(document.getElementById('source_usage_modal'), {});
     target_modal = new bootstrap.Modal(document.getElementById('target_usage_modal'), {});
+    overwrite_confirm_modal = new bootstrap.Modal(document.getElementById('overwrite_confirm_modal'), {});
+    backup_modal = new bootstrap.Modal(document.getElementById('backup_modal'), {});
     setup_macros();
     setup_expressions();
     apply_visible_layers_to_controls();
@@ -321,6 +339,7 @@ async function open_device() {
     busy = true;
 
     clear_error();
+    clear_info_notice();
     let success = false;
 
     try {
@@ -330,6 +349,8 @@ async function open_device() {
         const config_interface = devices?.find(d => d.collections.some(c => c.usagePage == 0xff00));
         if (config_interface !== undefined) {
             device = config_interface;
+            device_config_loaded = false;
+            last_device_descriptor_number = null;
             if (!device.opened) {
                 await device.open().catch((err) => { display_error(err + "\nIf you're on Linux, you might need to give yourself permissions to the appropriate /dev/hidraw* device."); });
             }
@@ -341,6 +362,11 @@ async function open_device() {
                 await get_usages_from_device();
                 setup_usages_modals();
                 bluetooth_buttons_set_visibility(device.productName.includes("Bluetooth"));
+                if (!ui_state.dirty) {
+                    await load_from_device_internal({ auto: true });
+                } else {
+                    display_info_notice('Device connected. Your unsaved editor changes were kept — click "Load from device" to read the device\'s saved configuration, or "Save to device" to apply your changes.');
+                }
             }
         }
     } catch (e) {
@@ -351,6 +377,8 @@ async function open_device() {
 
     if (!success) {
         device = null;
+        device_config_loaded = false;
+        last_device_descriptor_number = null;
     }
 
     busy = false;
@@ -367,11 +395,25 @@ async function load_from_device() {
     busy = true;
 
     clear_error();
+    clear_info_notice();
 
     document.getElementById('load_from_device').disabled = true;
 
     try {
-        await send_feature_command(GET_CONFIG);
+        await load_from_device_internal({ auto: false });
+    } catch (e) {
+        display_error(e);
+    }
+
+    if (device != null) {
+        document.getElementById('load_from_device').disabled = false;
+    }
+
+    busy = false;
+}
+
+async function load_from_device_internal({ auto = false } = {}) {
+    await send_feature_command(GET_CONFIG);
         const [config_version, flags, unmapped_passthrough_layer_mask, partial_scroll_timeout, mapping_count, our_usage_count, their_usage_count, interval_override, tap_hold_threshold, gpio_debounce_time_ms, our_descriptor_number, macro_entry_duration, quirk_count] =
             await read_config_feature([UINT8, UINT8, UINT8, UINT32, UINT16, UINT32, UINT32, UINT8, UINT32, UINT8, UINT8, UINT8, UINT16]);
         check_received_version(config_version);
@@ -489,24 +531,24 @@ async function load_from_device() {
             });
         }
 
+        device_config_loaded = true;
+        last_device_descriptor_number = our_descriptor_number;
+        save_config_backup(auto ? 'Auto-loaded from device' : 'Loaded from device', config);
+
         ui_state.sort_key = 'custom';
         update_sort_controls_ui();
         set_dirty(false);
         maybe_auto_expand_layers('device config');
         set_ui_state();
         validate_ui_expressions();
-    } catch (e) {
-        display_error(e);
-    }
 
-    if (device != null) {
-        document.getElementById('load_from_device').disabled = false;
-    }
-
-    busy = false;
+        if (auto) {
+            const count = config['mappings'].length;
+            display_info_notice('Connected and automatically loaded configuration from device (' + count + (count === 1 ? ' mapping' : ' mappings') + ').');
+        }
 }
 
-async function save_to_device() {
+async function save_to_device(options = {}) {
     if (device == null) {
         return;
     }
@@ -517,6 +559,7 @@ async function save_to_device() {
     busy = true;
 
     clear_error();
+    clear_info_notice();
 
     document.getElementById('save_to_device').disabled = true;
     if (save_to_device_checkmark_timeout_id != null) {
@@ -525,6 +568,40 @@ async function save_to_device() {
     document.getElementById('save_to_device_checkmark').classList.add('d-none');
 
     try {
+        let device_descriptor_before_save = last_device_descriptor_number;
+        if (!options.force_overwrite) {
+            await send_feature_command(GET_CONFIG);
+            const [dev_version, _dev_flags, _dev_unmapped, _dev_scroll, dev_mapping_count, _dev_our, _dev_their, _dev_interval, _dev_tap, _dev_gpio, dev_descriptor_number] =
+                await read_config_feature([UINT8, UINT8, UINT8, UINT32, UINT16, UINT32, UINT32, UINT8, UINT32, UINT8, UINT8, UINT8, UINT16]);
+            check_received_version(dev_version);
+            device_descriptor_before_save = dev_descriptor_number;
+
+            const local_active_mappings = count_active_mappings(config);
+            const looks_like_accidental_wipe =
+                (dev_mapping_count > 0) &&
+                ((local_active_mappings === 0) || (!device_config_loaded && local_active_mappings < dev_mapping_count));
+
+            if (looks_like_accidental_wipe) {
+                const msg = 'Your HID Remapper currently has ' + dev_mapping_count +
+                    (dev_mapping_count === 1 ? ' saved mapping' : ' saved mappings') +
+                    ', but the editor currently has ' + local_active_mappings +
+                    (local_active_mappings === 1 ? ' configured mapping' : ' configured mappings') +
+                    (!device_config_loaded ? ' and has not loaded the device\'s configuration yet' : '') +
+                    '. Saving now will permanently overwrite the configuration on the device.';
+                document.getElementById('overwrite_confirm_message').innerText = msg;
+                if (device != null) {
+                    document.getElementById('save_to_device').disabled = false;
+                }
+                busy = false;
+                if (overwrite_confirm_modal) {
+                    overwrite_confirm_modal.show();
+                }
+                return;
+            }
+        }
+
+        save_config_backup('Saved to device', config);
+
         await send_feature_command(SUSPEND);
         const flags = (config['ignore_auth_dev_inputs'] ? IGNORE_AUTH_DEV_INPUTS_FLAG : 0) |
             (config['gpio_output_mode'] ? GPIO_OUTPUT_MODE_FLAG : 0) |
@@ -638,14 +715,23 @@ async function save_to_device() {
         await send_feature_command(RESUME);
 
         switch (persist_config_return_code) {
-            case PERSIST_CONFIG_SUCCESS:
+            case PERSIST_CONFIG_SUCCESS: {
+                const descriptor_changed =
+                    (device_descriptor_before_save !== null) &&
+                    (device_descriptor_before_save !== config['our_descriptor_number']);
+                device_config_loaded = true;
+                last_device_descriptor_number = config['our_descriptor_number'];
                 set_dirty(false);
                 document.getElementById('save_to_device_checkmark').classList.remove('d-none');
                 save_to_device_checkmark_timeout_id = setTimeout(() => {
                     document.getElementById('save_to_device_checkmark').classList.add('d-none');
                     save_to_device_checkmark_timeout_id = null;
                 }, 3000);
+                if (descriptor_changed) {
+                    display_info_notice('Configuration saved. Unplug and replug HID Remapper for the new Emulated Device Type to take effect.');
+                }
                 break;
+            }
             case PERSIST_CONFIG_CONFIG_TOO_BIG:
                 display_error('Configuration too big to persist.');
                 break;
@@ -1092,6 +1178,7 @@ function file_uploaded() {
             const new_config = JSON.parse(e.target.result);
             check_json_version(new_config['version']);
             config = new_config;
+            save_config_backup('Imported JSON', config);
             ui_state.sort_key = 'custom';
             update_sort_controls_ui();
             set_dirty(true);
@@ -1199,6 +1286,193 @@ function display_error(message) {
 function display_error_html(message) {
     document.getElementById("error").innerHTML = message;
     document.getElementById("error").classList.remove("d-none");
+}
+
+function clear_info_notice() {
+    const el = document.getElementById("info_notice");
+    if (el) {
+        el.classList.add("d-none");
+    }
+}
+
+function display_info_notice(message) {
+    const el = document.getElementById("info_notice");
+    const text = document.getElementById("info_notice_text");
+    if (el && text) {
+        text.innerText = message;
+        el.classList.remove("d-none");
+    }
+}
+
+function count_active_mappings(cfg) {
+    if (!cfg || !Array.isArray(cfg['mappings'])) {
+        return 0;
+    }
+    return cfg['mappings'].filter((m) =>
+        m && (m['source_usage'] !== '0x00000000' || m['target_usage'] !== '0x00000000')
+    ).length;
+}
+
+function is_meaningful_config(cfg) {
+    if (!cfg) {
+        return false;
+    }
+    if (count_active_mappings(cfg) > 0) {
+        return true;
+    }
+    if (Array.isArray(cfg['macros']) && cfg['macros'].some((m) => Array.isArray(m) && m.length > 0)) {
+        return true;
+    }
+    if (Array.isArray(cfg['expressions']) && cfg['expressions'].some((e) => typeof e === 'string' && e.trim().length > 0)) {
+        return true;
+    }
+    if (Array.isArray(cfg['quirks']) && cfg['quirks'].length > 0) {
+        return true;
+    }
+    if ((cfg['our_descriptor_number'] || 0) !== 0) {
+        return true;
+    }
+    return false;
+}
+
+function load_config_backups() {
+    try {
+        const raw = localStorage.getItem(CONFIG_BACKUPS_STORAGE_KEY);
+        if (!raw) {
+            return [];
+        }
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (_e) {
+        return [];
+    }
+}
+
+function save_config_backup(reason, cfg_obj) {
+    if (!is_meaningful_config(cfg_obj)) {
+        return;
+    }
+    try {
+        const snapshot = structuredClone(cfg_obj);
+        const serialized = JSON.stringify(snapshot);
+        const backups = load_config_backups();
+        if (backups.length > 0 && JSON.stringify(backups[0].config) === serialized) {
+            backups[0].timestamp = new Date().toISOString();
+            backups[0].reason = reason;
+        } else {
+            backups.unshift({
+                id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+                timestamp: new Date().toISOString(),
+                reason: reason,
+                mapping_count: Array.isArray(snapshot['mappings']) ? snapshot['mappings'].length : 0,
+                descriptor_number: snapshot['our_descriptor_number'] || 0,
+                config: snapshot,
+            });
+            if (backups.length > MAX_CONFIG_BACKUPS) {
+                backups.length = MAX_CONFIG_BACKUPS;
+            }
+        }
+        localStorage.setItem(CONFIG_BACKUPS_STORAGE_KEY, JSON.stringify(backups));
+    } catch (_e) {
+        // Ignore storage quota / private-mode errors
+    }
+}
+
+function descriptor_mode_label(mode_num) {
+    const dropdown = document.getElementById('our_descriptor_number_dropdown');
+    if (dropdown) {
+        const opt = dropdown.querySelector('option[value="' + mode_num + '"]');
+        if (opt) {
+            return opt.textContent;
+        }
+    }
+    return 'Mode ' + mode_num;
+}
+
+function download_backup_json(entry) {
+    const element = document.createElement('a');
+    element.setAttribute('href', 'data:application/json,' + encodeURIComponent(JSON.stringify(entry.config, null, 4)));
+    const stamp = (entry.timestamp || '').replace(/[:.]/g, '-').slice(0, 19);
+    element.setAttribute('download', 'hid-remapper-backup-' + (stamp || 'snapshot') + '.json');
+    element.style.display = 'none';
+    document.body.appendChild(element);
+    element.click();
+    document.body.removeChild(element);
+}
+
+function restore_config_backup(entry) {
+    try {
+        check_json_version(entry.config['version']);
+        config = structuredClone(entry.config);
+        ui_state.sort_key = 'custom';
+        update_sort_controls_ui();
+        set_dirty(true);
+        maybe_auto_expand_layers('restored backup');
+        set_ui_state();
+        validate_ui_expressions();
+        if (backup_modal) {
+            backup_modal.hide();
+        }
+        switch_to_mappings_tab();
+        const formatted = entry.timestamp ? new Date(entry.timestamp).toLocaleString() : 'saved snapshot';
+        display_info_notice('Restored auto-backup from ' + formatted + '. Click "Save to device" to write it to your HID Remapper.');
+    } catch (e) {
+        display_error(e);
+    }
+}
+
+function open_backup_modal() {
+    clear_error();
+    const backups = load_config_backups();
+    const list_el = document.getElementById('backup_list_container');
+    const empty_el = document.getElementById('backup_list_empty');
+    clear_children(list_el);
+    empty_el.classList.toggle('d-none', backups.length > 0);
+
+    for (const entry of backups) {
+        const item = document.createElement('div');
+        item.className = 'list-group-item d-flex align-items-center justify-content-between gap-3 flex-wrap';
+
+        const meta = document.createElement('div');
+        const title = document.createElement('div');
+        title.className = 'fw-semibold small';
+        const formatted = entry.timestamp ? new Date(entry.timestamp).toLocaleString() : 'Unknown time';
+        title.innerText = formatted + ' — ' + (entry.reason || 'Backup');
+
+        const details = document.createElement('div');
+        details.className = 'text-secondary small';
+        const mcount = entry.mapping_count ?? (entry.config?.mappings?.length || 0);
+        details.innerText = mcount + (mcount === 1 ? ' mapping' : ' mappings') + ' · ' + descriptor_mode_label(entry.descriptor_number || 0);
+
+        meta.appendChild(title);
+        meta.appendChild(details);
+
+        const actions = document.createElement('div');
+        actions.className = 'd-flex gap-2 flex-shrink-0';
+
+        const export_btn = document.createElement('button');
+        export_btn.type = 'button';
+        export_btn.className = 'btn btn-surface btn-sm';
+        export_btn.innerText = 'Export JSON';
+        export_btn.addEventListener('click', () => download_backup_json(entry));
+
+        const restore_btn = document.createElement('button');
+        restore_btn.type = 'button';
+        restore_btn.className = 'btn btn-primary btn-sm';
+        restore_btn.innerText = 'Restore';
+        restore_btn.addEventListener('click', () => restore_config_backup(entry));
+
+        actions.appendChild(export_btn);
+        actions.appendChild(restore_btn);
+
+        item.appendChild(meta);
+        item.appendChild(actions);
+        list_el.appendChild(item);
+    }
+
+    if (backup_modal) {
+        backup_modal.show();
+    }
 }
 
 function check_crc(data) {
@@ -1678,23 +1952,28 @@ function unmapped_passthrough_onchange() {
 
 function interval_override_onchange() {
     config['interval_override'] = parseInt(document.getElementById("interval_override_dropdown").value, 10);
+    mark_dirty();
 }
 
 function our_descriptor_number_onchange() {
     config['our_descriptor_number'] = parseInt(document.getElementById("our_descriptor_number_dropdown").value, 10);
+    mark_dirty();
     set_ui_state();
 }
 
 function gpio_output_mode_onchange() {
     config['gpio_output_mode'] = parseInt(document.getElementById("gpio_output_mode_dropdown").value, 10);
+    mark_dirty();
 }
 
 function ignore_auth_dev_inputs_onchange() {
     config['ignore_auth_dev_inputs'] = document.getElementById("ignore_auth_dev_inputs_checkbox").checked;
+    mark_dirty();
 }
 
 function normalize_gamepad_inputs_onchange() {
     config['normalize_gamepad_inputs'] = document.getElementById("normalize_gamepad_inputs_checkbox").checked;
+    mark_dirty();
 }
 
 function macro_entry_duration_onchange() {
@@ -1709,6 +1988,7 @@ function macro_entry_duration_onchange() {
         value = 256;
     }
     config['macro_entry_duration'] = value;
+    mark_dirty();
 }
 
 function input_labels_onchange(element_id) {
@@ -1747,6 +2027,8 @@ function setup_examples() {
 function hid_on_disconnect(event) {
     if (event.device === device) {
         device = null;
+        device_config_loaded = false;
+        last_device_descriptor_number = null;
         device_buttons_set_disabled_state(true);
     }
 }

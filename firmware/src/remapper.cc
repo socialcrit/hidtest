@@ -1395,7 +1395,7 @@ void process_mapping(bool auto_repeat) {
         }
     }
 
-    if (is_strict_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
+    if (is_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
         bool base_held = (web_config_chord_ptrs[0] != NULL) && (*web_config_chord_ptrs[0] != 0) &&
                          (web_config_chord_ptrs[2] != NULL) && (*web_config_chord_ptrs[2] != 0) &&
                          (web_config_chord_ptrs[3] != NULL) && (*web_config_chord_ptrs[3] != 0);
@@ -1441,21 +1441,42 @@ void process_mapping(bool auto_repeat) {
             our_descriptor->sanitize_report(report_id, reports[report_id], report_sizes[report_id]);
         }
         if (needs_to_be_sent(report_id)) {
-            if (or_items == OR_BUFSIZE) {
-                printf("overflow!\n");
-                break;
-            }
-            uint8_t prev = (or_tail + OR_BUFSIZE - 1) % OR_BUFSIZE;
-            if ((or_items > 0) &&
-                (outgoing_reports[prev][0] == report_id) &&
-                !differ_on_absolute(outgoing_reports[prev] + 1, reports[report_id], report_id)) {
-                aggregate_relative(outgoing_reports[prev] + 1, reports[report_id], report_id);
-            } else {
-                outgoing_reports[or_tail][0] = report_id;
-                memcpy(outgoing_reports[or_tail] + 1, reports[report_id], report_sizes[report_id]);
+            if (report_id == REPORT_ID_POWERMIC) {
                 memcpy(prev_reports[report_id], reports[report_id], report_sizes[report_id]);
-                or_tail = (or_tail + 1) % OR_BUFSIZE;
-                or_items++;
+                if (is_powermic_descriptor(our_descriptor->idx)) {
+                    size_t copy_len = (report_sizes[report_id] < sizeof(pending_powermic_report))
+                                          ? report_sizes[report_id]
+                                          : sizeof(pending_powermic_report);
+                    memset(pending_powermic_report, 0, sizeof(pending_powermic_report));
+                    memcpy(pending_powermic_report, reports[report_id], copy_len);
+                    memcpy(last_powermic_input_report, pending_powermic_report, sizeof(last_powermic_input_report));
+                    powermic_report_pending = true;
+                }
+            } else if (report_id == REPORT_ID_PEDAL) {
+                memcpy(prev_reports[report_id], reports[report_id], report_sizes[report_id]);
+                if (!is_powermic_descriptor(our_descriptor->idx)) {
+                    size_t copy_len = (report_sizes[report_id] < sizeof(pending_pedal_report))
+                                          ? report_sizes[report_id]
+                                          : sizeof(pending_pedal_report);
+                    memset(pending_pedal_report, 0, sizeof(pending_pedal_report));
+                    memcpy(pending_pedal_report, reports[report_id], copy_len);
+                    pedal_report_pending = true;
+                }
+            } else if (or_items == OR_BUFSIZE) {
+                printf("overflow!\n");
+            } else {
+                uint8_t prev = (or_tail + OR_BUFSIZE - 1) % OR_BUFSIZE;
+                if ((or_items > 0) &&
+                    (outgoing_reports[prev][0] == report_id) &&
+                    !differ_on_absolute(outgoing_reports[prev] + 1, reports[report_id], report_id)) {
+                    aggregate_relative(outgoing_reports[prev] + 1, reports[report_id], report_id);
+                } else {
+                    outgoing_reports[or_tail][0] = report_id;
+                    memcpy(outgoing_reports[or_tail] + 1, reports[report_id], report_sizes[report_id]);
+                    memcpy(prev_reports[report_id], reports[report_id], report_sizes[report_id]);
+                    or_tail = (or_tail + 1) % OR_BUFSIZE;
+                    or_items++;
+                }
             }
         }
         if (our_descriptor->clear_report != nullptr) {
@@ -1478,34 +1499,49 @@ void process_mapping(bool auto_repeat) {
 }
 
 bool send_report(send_report_t do_send_report) {
-    if (suspended || (or_items == 0)) {
+    if (suspended) {
         return false;
+    }
+
+    bool any_sent = false;
+    if (our_descriptor == &our_descriptors[our_descriptor_number]) {
+        uint8_t pm_itf = pedal_or_powermic_hid_itf(our_descriptor->idx, temp_config_override);
+        if (powermic_report_pending) {
+            if (is_powermic_descriptor(our_descriptor->idx)) {
+                uint8_t powermic_report[4] = { 0, pending_powermic_report[0], pending_powermic_report[1], pending_powermic_report[2] };
+                if (do_send_report(pm_itf, powermic_report, sizeof(powermic_report))) {
+                    powermic_report_pending = false;
+                    reports_sent++;
+                    any_sent = true;
+                }
+            } else {
+                powermic_report_pending = false;
+            }
+        }
+        if (pedal_report_pending) {
+            if (!is_powermic_descriptor(our_descriptor->idx)) {
+                uint8_t pedal_report[3] = { 0, pending_pedal_report[0], pending_pedal_report[1] };
+                if (do_send_report(pm_itf, pedal_report, sizeof(pedal_report))) {
+                    pedal_report_pending = false;
+                    reports_sent++;
+                    any_sent = true;
+                }
+            } else {
+                pedal_report_pending = false;
+            }
+        }
+    }
+
+    if (or_items == 0) {
+        return any_sent;
     }
 
     uint8_t report_id = outgoing_reports[or_head][0];
 
     bool sent = false;
     if (our_descriptor == &our_descriptors[our_descriptor_number]) {
-        uint8_t pm_itf = pedal_or_powermic_hid_itf(our_descriptor->idx, temp_config_override);
         uint8_t main_itf = main_hid_itf(our_descriptor->idx, temp_config_override);
-        if (report_id == REPORT_ID_PEDAL) {
-            if (!is_powermic_descriptor(our_descriptor->idx)) {
-                uint8_t pedal_report[3] = { 0, outgoing_reports[or_head][1], outgoing_reports[or_head][2] };
-                sent = do_send_report(pm_itf, pedal_report, report_sizes[report_id] + 1);
-            } else {
-                sent = true;
-            }
-        } else if (report_id == REPORT_ID_POWERMIC) {
-            if (is_powermic_descriptor(our_descriptor->idx)) {
-                uint8_t powermic_report[4] = { 0, outgoing_reports[or_head][1], outgoing_reports[or_head][2], outgoing_reports[or_head][3] };
-                last_powermic_input_report[0] = outgoing_reports[or_head][1];
-                last_powermic_input_report[1] = outgoing_reports[or_head][2];
-                last_powermic_input_report[2] = outgoing_reports[or_head][3];
-                sent = do_send_report(pm_itf, powermic_report, report_sizes[report_id] + 1);
-            } else {
-                sent = true;
-            }
-        } else if ((report_id == REPORT_ID_CONSUMER) && is_powermic_descriptor(our_descriptor->idx)) {
+        if ((report_id == REPORT_ID_CONSUMER) && is_powermic_descriptor(our_descriptor->idx)) {
             // Strict PowerMic main HID interface omits Consumer Control
             sent = true;
         } else if ((report_id == REPORT_ID_MOUSE) && is_powermic_kb_only_descriptor(our_descriptor->idx) && !temp_config_override) {
@@ -1515,7 +1551,7 @@ bool send_report(send_report_t do_send_report) {
             sent = do_send_report(main_itf, outgoing_reports[or_head], report_sizes[report_id] + 1);
         }
         if (!sent) {
-            return false;
+            return any_sent;
         }
     }
 
@@ -1524,7 +1560,7 @@ bool send_report(send_report_t do_send_report) {
 
     reports_sent++;
 
-    return sent;
+    return sent || any_sent;
 }
 
 bool send_monitor_report(send_report_t do_send_report) {
@@ -2114,6 +2150,10 @@ void reset_state() {
     accumulated.clear();
     layer_state_mask = 1;
     frame_counter = 0;
+    powermic_report_pending = false;
+    pedal_report_pending = false;
+    memset(pending_powermic_report, 0, sizeof(pending_powermic_report));
+    memset(pending_pedal_report, 0, sizeof(pending_pedal_report));
 }
 
 void set_monitor_enabled(bool enabled) {

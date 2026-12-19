@@ -72,6 +72,8 @@ static bool uac1_spk_streaming = false;
 static bool uac1_mic_streaming = false;
 static bool uac1_spk_active = false;
 static bool uac1_mic_active = false;
+static uint8_t uac1_mute[2] = { 0, 0 };      // [0] = Unit 5 (Speaker), [1] = Unit 6 (Mic)
+static int16_t uac1_volume[2] = { 0, 0 };    // 1/256 dB, 0 = 0 dB
 
 static void uac1_reset_state() {
     uac1_alt_setting[0] = 0;
@@ -81,6 +83,10 @@ static void uac1_reset_state() {
     uac1_mic_streaming = false;
     uac1_spk_active = false;
     uac1_mic_active = false;
+    uac1_mute[0] = 0;
+    uac1_mute[1] = 0;
+    uac1_volume[0] = 0;
+    uac1_volume[1] = 0;
     memset(uac1_mic_silence, 0, sizeof(uac1_mic_silence));
 }
 
@@ -175,6 +181,8 @@ static bool uac1_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_req
     }
 
     if (request->bmRequestType_bit.type == TUSB_REQ_TYPE_CLASS) {
+        uint8_t cs = (uint8_t) (request->wValue >> 8);
+        uint8_t unit_id = (uint8_t) (request->wIndex >> 8);
         if (stage == CONTROL_STAGE_SETUP) {
             if (request->wLength == 0) {
                 return tud_control_status(rhport, request);
@@ -182,10 +190,43 @@ static bool uac1_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_req
             uint16_t len = (request->wLength <= sizeof(uac1_ctrl_buf)) ? request->wLength : sizeof(uac1_ctrl_buf);
             if (request->bmRequestType_bit.direction == TUSB_DIR_IN) {
                 memset(uac1_ctrl_buf, 0, len);
+                if ((unit_id == 5) || (unit_id == 6)) {
+                    uint8_t idx = (unit_id == 6) ? 1 : 0;
+                    if ((cs == 0x01) && (len >= 1)) {
+                        // Mute control (GET_CUR)
+                        uac1_ctrl_buf[0] = uac1_mute[idx];
+                    } else if ((cs == 0x02) && (len >= 2)) {
+                        // Volume control (1/256 dB signed)
+                        int16_t val = 0;
+                        if (request->bRequest == 0x81) {
+                            val = uac1_volume[idx];       // GET_CUR
+                        } else if (request->bRequest == 0x82) {
+                            val = (int16_t) (-45 * 256);  // GET_MIN (-45 dB)
+                        } else if (request->bRequest == 0x83) {
+                            val = 0;                      // GET_MAX (0 dB)
+                        } else if (request->bRequest == 0x84) {
+                            val = 256;                    // GET_RES (1 dB)
+                        }
+                        uac1_ctrl_buf[0] = (uint8_t) (val & 0xFF);
+                        uac1_ctrl_buf[1] = (uint8_t) ((val >> 8) & 0xFF);
+                    }
+                }
                 return tud_control_xfer(rhport, request, uac1_ctrl_buf, len);
             } else {
                 return tud_control_xfer(rhport, request, uac1_ctrl_buf, len);
             }
+        } else if (stage == CONTROL_STAGE_DATA) {
+            if ((request->bmRequestType_bit.direction == TUSB_DIR_OUT) && (request->bRequest == 0x01)) {
+                if ((unit_id == 5) || (unit_id == 6)) {
+                    uint8_t idx = (unit_id == 6) ? 1 : 0;
+                    if ((cs == 0x01) && (request->wLength >= 1)) {
+                        uac1_mute[idx] = uac1_ctrl_buf[0] & 0x01;
+                    } else if ((cs == 0x02) && (request->wLength >= 2)) {
+                        uac1_volume[idx] = (int16_t) ((uint16_t) uac1_ctrl_buf[0] | ((uint16_t) uac1_ctrl_buf[1] << 8));
+                    }
+                }
+            }
+            return true;
         }
         return true;
     }
@@ -312,18 +353,20 @@ const uint8_t configuration_descriptor7[] = {
 // Interfaces 0-2: UAC1 Audio Control + Speaker OUT + Microphone IN (16kHz 16-bit mono PCM stub)
 // Interface 3 (MI_03): Exact 64-byte PowerMic II HID (TinyUSB hid_id 0)
 // Interface 4 (MI_04): Strict Keyboard + Mouse HID (TinyUSB hid_id 1)
-#define MODE8_CONFIG_TOTAL_LEN 224
+#define MODE8_CONFIG_TOTAL_LEN 242
 const uint8_t configuration_descriptor8[] = {
     // Configuration Descriptor (9 bytes)
     TUD_CONFIG_DESCRIPTOR(1, 5, 0, MODE8_CONFIG_TOTAL_LEN, 0, 100),
 
-    // Interface 0: UAC1 Audio Control (61 bytes)
+    // Interface 0: UAC1 Audio Control (79 bytes: 9 std + 70 class-specific)
     9, TUSB_DESC_INTERFACE, 0, 0, 0, TUSB_CLASS_AUDIO, 0x01, 0x00, 0,
-    10, 0x24, 0x01, 0x00, 0x01, U16_TO_U8S_LE(52), 2, 1, 2,
+    10, 0x24, 0x01, 0x00, 0x01, U16_TO_U8S_LE(70), 2, 1, 2,
     12, 0x24, 0x02, 1, 0x01, 0x01, 0, 1, 0x00, 0x00, 0, 0,
-    9,  0x24, 0x03, 2, 0x01, 0x03, 0, 1, 0,
+    9,  0x24, 0x06, 5, 1, 1, 0x03, 0x00, 0,
+    9,  0x24, 0x03, 2, 0x01, 0x03, 0, 5, 0,
     12, 0x24, 0x02, 3, 0x01, 0x02, 0, 1, 0x00, 0x00, 0, 0,
-    9,  0x24, 0x03, 4, 0x01, 0x01, 0, 3, 0,
+    9,  0x24, 0x06, 6, 3, 1, 0x03, 0x00, 0,
+    9,  0x24, 0x03, 4, 0x01, 0x01, 0, 6, 0,
 
     // Interface 1: UAC1 Audio Streaming — Speaker OUT (52 bytes)
     9,  TUSB_DESC_INTERFACE, 1, 0, 0, TUSB_CLASS_AUDIO, 0x02, 0x00, 0,
@@ -396,7 +439,7 @@ uint8_t const* tud_descriptor_device_cb() {
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
     (void) index;
-    if (is_strict_powermic_descriptor(our_descriptor->idx) && temp_config_override) {
+    if (is_powermic_descriptor(our_descriptor->idx) && temp_config_override) {
         return configuration_descriptor6;
     }
     return configuration_descriptors[our_descriptor->idx];
@@ -545,6 +588,8 @@ void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
 void tud_mount_cb() {
     reset_resolution_multiplier();
     memset(last_powermic_input_report, 0, sizeof(last_powermic_input_report));
+    powermic_report_pending = false;
+    pedal_report_pending = false;
     if (powermic_record_led_state) {
         activity_led_set_override(false);
         powermic_record_led_state = false;

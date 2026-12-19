@@ -730,6 +730,10 @@
             </header>
 
             <div id="error" class="alert alert-danger d-none"></div>
+            <div id="info_notice" class="alert alert-info d-none d-flex align-items-center justify-content-between gap-2 py-2 px-3 small" role="status">
+                <span id="info_notice_text"></span>
+                <button type="button" id="info_notice_close" class="btn-close btn-sm flex-shrink-0" aria-label="Dismiss"></button>
+            </div>
 
             <div class="nav nav-tabs" id="nav-tab" role="tablist">
                 <button class="nav-link active" id="nav-mappings-tab" data-bs-toggle="tab" data-bs-target="#nav-mappings" type="button" role="tab">Mappings</button>
@@ -1094,6 +1098,9 @@
                         <div class="col-sm-4">
                             <button id="upload_json" type="button" class="btn btn-surface w-100">Import JSON</button>
                         </div>
+                        <div class="col-sm-4">
+                            <button id="restore_backup_btn" type="button" class="btn btn-surface w-100">Restore auto-backup</button>
+                        </div>
                     </div>
 
                     <div class="row mt-3 g-3">
@@ -1151,7 +1158,7 @@
                         </div>
                         <p class="small text-secondary mb-3">
                             <strong>1. Simultaneous Physical PowerMic Mode (Default — Device Type 0):</strong> Enumerates as <code>VID=0x05F3, PID=0x00FF</code> (VEC USB Footpedal) with the Report-ID-less Footpedal descriptor on <strong>Interface 0 (EP 0x81)</strong>, clean Keyboard/Mouse/Media on <strong>Interface 1 (EP 0x82)</strong>, and WebHID Config on <strong>Interface 2 (EP 0x83)</strong>. Map inputs to <code>0x00090011</code>–<code>0x00090013</code> (Footpedal L/M/R) with zero conflict alongside a physical PowerMic.<br>
-                            <strong>2. Nuance PowerMic II Modes (Device Types 6, 7 &amp; 8):</strong> Enumerates as <code>VID=0x0554, PID=0x1001, bcdDevice=0x0204</code> (<code>Dictaphone Corporation</code> / <code>PowerMicII-NS</code>, USB 1.1) with the exact 64-byte genuine PowerMic II descriptor (14 buttons <code>0x00090014</code>–<code>0x00090021</code>, 1-byte Recording LED Output, 39-byte Feature report, non-stalling Input/Output/Feature <code>GET_REPORT</code>, 4-byte EP / 10ms poll). <strong>Mode 8 (PowerScribe One recommended)</strong> presents the full genuine PowerMic II composite layout: UAC1 Audio stub on Interfaces 0–2, PowerMic II HID on <strong>Interface 3 (<code>MI_03</code>)</strong>, and Mouse + Keyboard on <strong>Interface 4</strong> (keep your separate microphone selected as the recording audio device in Windows/PowerScribe). <strong>Mode 7 (Strict Keyboard + PowerMic Only)</strong> matches the 2-interface QMK layout (Itf 0 = pure Keyboard, Itf 1 = PowerMic II, no Mouse). <strong>Mode 6</strong> keeps Web Config exposed for tuning. To re-enter Web Config from Mode 7 or 8, tap the RP2040 <strong>BOOTSEL</strong> button while plugged in (or press <strong>LCtrl+RCtrl+LShift+Esc</strong> / <strong>LCtrl+LAlt+LShift+Esc</strong> / <code>0xFFF70001</code>); it re-enumerates cleanly as <strong>HID Remapper Config</strong> (<code>CAFE:BAF2</code>).<br>
+                            <strong>2. Nuance PowerMic II Modes (Device Types 6, 7 &amp; 8):</strong> Enumerates as <code>VID=0x0554, PID=0x1001</code> (<code>Dictaphone Corporation</code> / <code>PowerMicII-NS</code>, USB 1.1) with distinct USB revisions per mode (<code>0x0206</code> / <code>0x0207</code> / <code>0x0204</code>) to prevent Windows composite cache collisions, and the exact 64-byte genuine PowerMic II descriptor (14 buttons <code>0x00090014</code>–<code>0x00090021</code>, 1-byte Recording LED Output, 39-byte Feature report, non-stalling Input/Output/Feature <code>GET_REPORT</code>, 4-byte EP / 10ms poll). <strong>Mode 8 (PowerScribe One recommended)</strong> presents the full genuine PowerMic II composite layout: UAC1 Audio stub with Speaker/Mic Feature Units on Interfaces 0–2, PowerMic II HID on <strong>Interface 3 (<code>MI_03</code>)</strong>, and Mouse + Keyboard on <strong>Interface 4</strong> (keep your separate microphone selected as the recording audio device in Windows/PowerScribe). <strong>Mode 7 (Strict Keyboard + PowerMic Only)</strong> matches the 2-interface QMK layout (Itf 0 = pure Keyboard, Itf 1 = PowerMic II, no Mouse). <strong>Mode 6</strong> keeps Web Config exposed for tuning. To re-enter Web Config from Mode 6, 7, or 8, tap the RP2040 <strong>BOOTSEL</strong> button while plugged in (or press <strong>LCtrl+RCtrl+LShift+Esc</strong> / <strong>LCtrl+LAlt+LShift+Esc</strong> / <code>0xFFF70001</code>); it re-enumerates cleanly as <strong>HID Remapper Config</strong> (<code>CAFE:BAF2</code>).<br>
                             <strong>3. Recording LED Feedback &amp; Native USB Host Input:</strong> PowerScribe's 1-byte Recording LED output (Bit 0) holds the RP2040 onboard LED solidly ON and is also exposed as the remappable source input <strong>PowerMic Record LED</strong> (<code>0x0008004B</code>) for driving external tally LEDs (GPIO) or layer shifts. Plugging a physical PowerMic II/III (<code>0554:1001</code>) or VEC Footpedal (<code>05F3:00FF</code>) into HID Remapper's USB Host port automatically decodes all 14 PowerMic buttons and 3 Footpedal pedals.
                         </p>
                         <pre class="bg-light p-3 rounded small mb-0 border"><code>FOOTPAD_REPORT_DESCRIPTOR = bytes((
@@ -1539,6 +1546,47 @@ supervisor.set_usb_identification(
                     </div>
                     <div class="col extra_usages mt-3">
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="overwrite_confirm_modal" class="modal fade" tabindex="-1" aria-labelledby="overwrite_confirm_title" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="overwrite_confirm_title">Confirm replacing device configuration</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p id="overwrite_confirm_message" class="mb-2"></p>
+                    <p class="small text-secondary mb-0">If you want to keep the mappings already stored on your HID Remapper, choose <strong>Load from device instead</strong>.</p>
+                </div>
+                <div class="modal-footer flex-wrap gap-2">
+                    <button type="button" class="btn btn-surface" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" id="overwrite_confirm_force_btn" class="btn btn-danger">Overwrite device anyway</button>
+                    <button type="button" id="overwrite_confirm_load_btn" class="btn btn-primary">Load from device instead</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="backup_modal" class="modal fade" tabindex="-1" aria-labelledby="backup_modal_title" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="backup_modal_title">Automatic local configuration backups</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-secondary mb-3">Backups are saved automatically in this browser whenever you load from a device, save to a device, or import JSON. Restoring a backup loads it into the editor without writing to the device until you click <strong>Save to device</strong>.</p>
+                    <div id="backup_list_empty" class="text-center text-secondary py-4 d-none">
+                        No automatic backups stored in this browser yet.
+                    </div>
+                    <div id="backup_list_container" class="list-group"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-surface" data-bs-dismiss="modal">Close</button>
                 </div>
             </div>
         </div>
