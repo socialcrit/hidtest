@@ -610,9 +610,9 @@ void set_mapping_from_config() {
     for (int i = 0; i < 5; i++) {
         web_config_chord_ptrs[i] = NULL;
     }
-    if (is_strict_powermic_descriptor(our_descriptor->idx)) {
+    if (hides_web_config_descriptor(our_descriptor->idx)) {
         // Reserve input state slots for Left Ctrl, Right Ctrl, Left Shift, Escape, Left Alt
-        // so Strict PowerMic (Modes 7 & 8) Web Config recovery chords work even if remapped.
+        // so Strict modes (Modes 7, 8 & 9) Web Config recovery chords work even if remapped.
         const uint32_t chord_usages[5] = { 0x000700E0, 0x000700E4, 0x000700E1, 0x00070029, 0x000700E2 };
         for (int i = 0; i < 5; i++) {
             if (assign_state_slot(chord_usages[i], 0, false)) {
@@ -1395,7 +1395,7 @@ void process_mapping(bool auto_repeat) {
         }
     }
 
-    if (is_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
+    if (supports_config_override(our_descriptor->idx) && !temp_config_override) {
         bool base_held = (web_config_chord_ptrs[0] != NULL) && (*web_config_chord_ptrs[0] != 0) &&
                          (web_config_chord_ptrs[2] != NULL) && (*web_config_chord_ptrs[2] != 0) &&
                          (web_config_chord_ptrs[3] != NULL) && (*web_config_chord_ptrs[3] != 0);
@@ -1542,8 +1542,8 @@ bool send_report(send_report_t do_send_report) {
     bool sent = false;
     if (our_descriptor == &our_descriptors[our_descriptor_number]) {
         uint8_t main_itf = main_hid_itf(our_descriptor->idx, temp_config_override);
-        if ((report_id == REPORT_ID_CONSUMER) && is_powermic_descriptor(our_descriptor->idx)) {
-            // Strict PowerMic main HID interface omits Consumer Control
+        if ((report_id == REPORT_ID_CONSUMER) && omits_consumer_control_descriptor(our_descriptor->idx)) {
+            // Modes 0, 6, 7, 8, and 9 omit Consumer Control (0x0C:0x01) from the main HID interface
             sent = true;
         } else if ((report_id == REPORT_ID_MOUSE) && is_powermic_kb_only_descriptor(our_descriptor->idx) && !temp_config_override) {
             // Mode 7 exposes pure Keyboard only (no Mouse collection)
@@ -1568,7 +1568,7 @@ bool send_monitor_report(send_report_t do_send_report) {
     if ((monitor_usages_queued == 0) || suspended) {
         return false;
     }
-    if (is_strict_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
+    if (hides_web_config_descriptor(our_descriptor->idx) && !temp_config_override) {
         monitor_usages_queued = 0;
         return false;
     }

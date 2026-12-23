@@ -399,8 +399,17 @@ const uint8_t configuration_descriptor8[] = {
 };
 static_assert(sizeof(configuration_descriptor8) == MODE8_CONFIG_TOTAL_LEN, "configuration_descriptor8 length mismatch");
 
+// Mode 9: Strict VEC USB Footpedal (05F3:00FF) + Strict Keyboard/Mouse ONLY (2 interfaces, NO Consumer Control, NO Web Config)
+// Ensures MI_00 (0x0C:0x03) is the sole non-exclusive HID collection under 05F3:00FF for PowerScribe One.
+const uint8_t configuration_descriptor9[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+};
+
 static uint8_t active_config_desc[256] = { 0 };
 static_assert(sizeof(configuration_descriptor8) <= sizeof(active_config_desc), "active_config_desc buffer too small");
+static_assert(sizeof(configuration_descriptor9) <= sizeof(active_config_desc), "active_config_desc buffer too small");
 
 const uint8_t* configuration_descriptors[] = {
     configuration_descriptor0,
@@ -412,6 +421,7 @@ const uint8_t* configuration_descriptors[] = {
     configuration_descriptor6,
     configuration_descriptor7,
     configuration_descriptor8,
+    configuration_descriptor9,
 };
 static_assert(sizeof(configuration_descriptors) / sizeof(configuration_descriptors[0]) == NOUR_DESCRIPTORS, "configuration_descriptors count mismatch");
 
@@ -453,6 +463,12 @@ uint8_t const* tud_descriptor_device_cb() {
         desc_device.idProduct = our_descriptor->pid;
         desc_device.bcdDevice = our_descriptor->bcd_device;
         desc_device.iSerialNumber = 0x00;
+    } else if (is_strict_pedal_descriptor(our_descriptor->idx)) {
+        desc_device.bcdUSB = 0x0110;
+        desc_device.idVendor = USB_VID;
+        desc_device.idProduct = USB_PID;
+        desc_device.bcdDevice = our_descriptor->bcd_device;
+        desc_device.iSerialNumber = 0x03;
     } else {
         desc_device.bcdUSB = 0x0200;
         desc_device.idVendor = (our_descriptor->vid != 0) ? our_descriptor->vid : USB_VID;
@@ -468,9 +484,10 @@ uint8_t const* tud_descriptor_device_cb() {
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
     (void) index;
-    uint8_t const* src = (is_powermic_descriptor(our_descriptor->idx) && temp_config_override)
-                             ? configuration_descriptor6
-                             : configuration_descriptors[our_descriptor->idx];
+    uint8_t const* src = configuration_descriptors[our_descriptor->idx];
+    if (temp_config_override) {
+        src = is_powermic_descriptor(our_descriptor->idx) ? configuration_descriptor6 : configuration_descriptor0;
+    }
     uint16_t total_len = (uint16_t) src[2] | ((uint16_t) src[3] << 8);
     if (total_len > sizeof(active_config_desc)) {
         return src;

@@ -326,7 +326,7 @@ int main() {
 #ifdef MCP4651_ENABLED
             mcp4651_write();
 #endif
-            if (is_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
+            if (supports_config_override(our_descriptor->idx) && !temp_config_override) {
                 static uint8_t bootsel_poll_div = 0;
                 static uint8_t bootsel_held_count = 0;
                 if (++bootsel_poll_div >= 50) {
@@ -344,7 +344,7 @@ int main() {
         }
         if (temp_config_override_requested) {
             temp_config_override_requested = false;
-            if (is_powermic_descriptor(our_descriptor->idx) && !temp_config_override) {
+            if (supports_config_override(our_descriptor->idx) && !temp_config_override) {
                 temp_config_override = true;
                 tud_disconnect();
                 sleep_ms(500);

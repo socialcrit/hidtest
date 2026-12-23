@@ -685,5 +685,6 @@ usages[1] = usages[0]; // absolute mouse & keyboard is the same as regular mouse
 usages[6] = usages[0]; // Nuance PowerMic II + mouse & keyboard (with Web Config)
 usages[7] = usages[0]; // Nuance PowerMic II Strict — Keyboard + PowerMic only (No Web Config)
 usages[8] = usages[0]; // Nuance PowerMic II Full Composite — USB Audio + MI_03 (PowerScribe One)
+usages[9] = usages[0]; // Strict VEC USB Footpedal (05F3:00FF) + mouse & keyboard (No Web Config)
 
 export default usages;
