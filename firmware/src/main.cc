@@ -84,6 +84,12 @@ bool do_send_report(uint8_t interface, const uint8_t* report_with_id, uint8_t le
         }
         return false;
     }
+    if ((interface == 2) && has_cdc_config_descriptor(our_descriptor->idx) && !temp_config_override) {
+        if (len <= 1) {
+            return false;
+        }
+        return cdc_send_monitor_report(report_with_id + 1, (uint16_t) (len - 1));
+    }
     if (!tud_hid_n_ready(interface)) {
         return false;
     }
@@ -381,6 +387,7 @@ int main() {
             persist_config_return_code = persist_config();
             need_to_persist_config = false;
         }
+        cdc_config_task();
 
         print_stats_maybe();
 

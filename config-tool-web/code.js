@@ -4,6 +4,16 @@ import examples from './examples.js';
 
 const REPORT_ID_CONFIG = 100;
 const REPORT_ID_MONITOR = 101;
+const CDC_SYNC0 = 0xA5;
+const CDC_SYNC1 = 0x5A;
+const CDC_MSG_SET_FEATURE = 0x01;
+const CDC_MSG_GET_FEATURE = 0x02;
+const CDC_MSG_SET_ACK = 0x81;
+const CDC_MSG_GET_RESP = 0x82;
+const CDC_MSG_MONITOR = 0x83;
+const CDC_MSG_GET_EMPTY = 0x84;
+const CDC_MONITOR_PAYLOAD_LEN = 63;
+const CDC_RESPONSE_TIMEOUT_MS = 5000;
 const STICKY_FLAG = 1 << 0;
 const TAP_FLAG = 1 << 1;
 const HOLD_FLAG = 1 << 2;
@@ -178,6 +188,12 @@ let monitor_max_val = {};
 let unique_id_counter = 0;
 let save_to_device_checkmark_timeout_id = null;
 let busy = false;
+let serial_port = null;
+let serial_reader = null;
+let serial_writer = null;
+let serial_read_loop_promise = null;
+let serial_pending_ack = null;
+let serial_pending_get = null;
 const ignored_usages = new Set([
 ]);
 let modal_return_mapping = null;
@@ -206,6 +222,7 @@ document.addEventListener("DOMContentLoaded", function () {
     load_ui_prefs();
 
     document.getElementById("open_device").addEventListener("click", open_device);
+    document.getElementById("open_serial_device").addEventListener("click", open_serial_device);
     document.getElementById("load_from_device").addEventListener("click", load_from_device);
     document.getElementById("save_to_device").addEventListener("click", () => save_to_device());
     document.getElementById("add_mapping").addEventListener("click", add_mapping_onclick);
@@ -315,8 +332,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if ("hid" in navigator) {
         navigator.hid.addEventListener('disconnect', hid_on_disconnect);
-    } else {
-        display_error("Your browser doesn't support WebHID. Try Chrome (desktop version) or a Chrome-based browser.");
+    } else if (!("serial" in navigator)) {
+        display_error("Your browser doesn't support WebHID or Web Serial. Try Chrome (desktop version) or Edge.");
+    }
+    if ("serial" in navigator) {
+        navigator.serial.addEventListener('disconnect', serial_on_disconnect);
     }
 
     setup_examples();
@@ -332,8 +352,207 @@ document.addEventListener("DOMContentLoaded", function () {
     set_ui_state();
 });
 
+function is_device_connected() {
+    return (device != null) || (serial_port != null);
+}
+
+function reject_serial_waiters(err) {
+    if (serial_pending_ack != null) {
+        const pending = serial_pending_ack;
+        serial_pending_ack = null;
+        clearTimeout(pending.timer);
+        pending.reject(err);
+    }
+    if (serial_pending_get != null) {
+        const pending = serial_pending_get;
+        serial_pending_get = null;
+        clearTimeout(pending.timer);
+        pending.reject(err);
+    }
+}
+
+async function close_serial_port() {
+    const port = serial_port;
+    const reader = serial_reader;
+    const writer = serial_writer;
+    const loop_promise = serial_read_loop_promise;
+
+    serial_port = null;
+    serial_reader = null;
+    serial_writer = null;
+    serial_read_loop_promise = null;
+
+    reject_serial_waiters(new Error('Serial device disconnected.'));
+
+    if (reader != null) {
+        try {
+            await reader.cancel();
+        } catch (_e) {
+            // Ignore cancel errors on already-closed streams
+        }
+    }
+    if (loop_promise != null) {
+        try {
+            await loop_promise;
+        } catch (_e) {
+            // Ignore loop errors during teardown
+        }
+    }
+    if (writer != null) {
+        try {
+            writer.releaseLock();
+        } catch (_e) {
+            // Ignore lock release errors
+        }
+    }
+    if (port != null) {
+        try {
+            await port.close();
+        } catch (_e) {
+            // Ignore close errors if port was unplugged
+        }
+    }
+}
+
+function start_serial_read_loop(port) {
+    const reader = port.readable.getReader();
+    serial_reader = reader;
+
+    const WAIT_SYNC0 = 0;
+    const WAIT_SYNC1 = 1;
+    const WAIT_TYPE = 2;
+    const WAIT_PAYLOAD = 3;
+
+    let state = WAIT_SYNC0;
+    let msg_type = 0;
+    let expected_len = 0;
+    let payload_buf = null;
+    let payload_pos = 0;
+
+    const handle_byte = (b) => {
+        switch (state) {
+            case WAIT_SYNC0:
+                if (b === CDC_SYNC0) {
+                    state = WAIT_SYNC1;
+                }
+                break;
+            case WAIT_SYNC1:
+                if (b === CDC_SYNC1) {
+                    state = WAIT_TYPE;
+                } else if (b !== CDC_SYNC0) {
+                    state = WAIT_SYNC0;
+                }
+                break;
+            case WAIT_TYPE:
+                msg_type = b;
+                if (b === CDC_MSG_SET_ACK || b === CDC_MSG_GET_EMPTY) {
+                    expected_len = 1;
+                    payload_buf = new Uint8Array(1);
+                    payload_pos = 0;
+                    state = WAIT_PAYLOAD;
+                } else if (b === CDC_MSG_GET_RESP) {
+                    expected_len = CONFIG_SIZE;
+                    payload_buf = new Uint8Array(CONFIG_SIZE);
+                    payload_pos = 0;
+                    state = WAIT_PAYLOAD;
+                } else if (b === CDC_MSG_MONITOR) {
+                    expected_len = CDC_MONITOR_PAYLOAD_LEN;
+                    payload_buf = new Uint8Array(CDC_MONITOR_PAYLOAD_LEN);
+                    payload_pos = 0;
+                    state = WAIT_PAYLOAD;
+                } else if (b === CDC_SYNC0) {
+                    state = WAIT_SYNC1;
+                } else {
+                    state = WAIT_SYNC0;
+                }
+                break;
+            case WAIT_PAYLOAD:
+                payload_buf[payload_pos++] = b;
+                if (payload_pos >= expected_len) {
+                    const completed_type = msg_type;
+                    const completed_buf = payload_buf;
+                    state = WAIT_SYNC0;
+                    payload_buf = null;
+                    payload_pos = 0;
+
+                    if (completed_type === CDC_MSG_SET_ACK) {
+                        if (serial_pending_ack != null) {
+                            const pending = serial_pending_ack;
+                            serial_pending_ack = null;
+                            clearTimeout(pending.timer);
+                            pending.resolve();
+                        }
+                    } else if (completed_type === CDC_MSG_GET_RESP) {
+                        if (serial_pending_get != null) {
+                            const pending = serial_pending_get;
+                            serial_pending_get = null;
+                            clearTimeout(pending.timer);
+                            pending.resolve(new DataView(completed_buf.buffer));
+                        }
+                    } else if (completed_type === CDC_MSG_GET_EMPTY) {
+                        if (serial_pending_get != null) {
+                            const pending = serial_pending_get;
+                            serial_pending_get = null;
+                            clearTimeout(pending.timer);
+                            pending.resolve(new DataView(new ArrayBuffer(0)));
+                        }
+                    } else if (completed_type === CDC_MSG_MONITOR) {
+                        handle_monitor_report_data(new DataView(completed_buf.buffer));
+                    }
+                }
+                break;
+        }
+    };
+
+    serial_read_loop_promise = (async () => {
+        try {
+            while (serial_port === port) {
+                const { value, done } = await reader.read();
+                if (done) {
+                    break;
+                }
+                if (value) {
+                    for (let i = 0; i < value.length; i++) {
+                        handle_byte(value[i]);
+                    }
+                }
+            }
+        } catch (_e) {
+            // Stream closed or unplugged
+        } finally {
+            try {
+                reader.releaseLock();
+            } catch (_e) {
+                // Ignore
+            }
+            if (serial_reader === reader) {
+                serial_reader = null;
+            }
+            if (serial_port === port) {
+                serial_port = null;
+                if (serial_writer != null) {
+                    try {
+                        serial_writer.releaseLock();
+                    } catch (_e) {
+                        // Ignore
+                    }
+                    serial_writer = null;
+                }
+                reject_serial_waiters(new Error('Serial device disconnected.'));
+                device_config_loaded = false;
+                last_device_descriptor_number = null;
+                device_buttons_set_disabled_state(!is_device_connected());
+            }
+        }
+    })();
+}
+
 async function open_device() {
     if (busy) {
+        return;
+    }
+    if (!("hid" in navigator)) {
+        display_error("Your browser doesn't support WebHID. Try Chrome (desktop version) or Edge.");
         return;
     }
     busy = true;
@@ -341,6 +560,7 @@ async function open_device() {
     clear_error();
     clear_info_notice();
     let success = false;
+    let did_select_device = false;
 
     try {
         const devices = await navigator.hid.requestDevice({
@@ -348,6 +568,11 @@ async function open_device() {
         });
         const config_interface = devices?.find(d => d.collections.some(c => c.usagePage == 0xff00));
         if (config_interface !== undefined) {
+            did_select_device = true;
+            await close_serial_port();
+            if (device != null && device !== config_interface) {
+                device.removeEventListener('inputreport', input_report_received);
+            }
             device = config_interface;
             device_config_loaded = false;
             last_device_descriptor_number = null;
@@ -357,6 +582,7 @@ async function open_device() {
             success = device.opened;
             success &&= await check_device_version();
             if (success) {
+                device.removeEventListener('inputreport', input_report_received);
                 device.addEventListener('inputreport', input_report_received);
                 await set_monitor_enabled(monitor_enabled);
                 await get_usages_from_device();
@@ -373,19 +599,91 @@ async function open_device() {
         display_error(e);
     }
 
-    device_buttons_set_disabled_state(!success);
-
-    if (!success) {
+    if (did_select_device && !success) {
         device = null;
         device_config_loaded = false;
         last_device_descriptor_number = null;
     }
 
+    device_buttons_set_disabled_state(!is_device_connected());
+
+    busy = false;
+}
+
+async function open_serial_device() {
+    if (busy) {
+        return;
+    }
+    if (!("serial" in navigator)) {
+        display_error("Your browser doesn't support Web Serial. Try Chrome (desktop version) or Edge.");
+        return;
+    }
+    busy = true;
+
+    clear_error();
+    clear_info_notice();
+    let success = false;
+    let did_select_port = false;
+
+    try {
+        const port = await navigator.serial.requestPort({
+            filters: [
+                { usbVendorId: 0x05F3, usbProductId: 0x00FF },
+                { usbVendorId: 0x0554, usbProductId: 0x1001 },
+                { usbVendorId: 0xCAFE },
+            ]
+        });
+        did_select_port = true;
+
+        await close_serial_port();
+        if (device != null) {
+            device.removeEventListener('inputreport', input_report_received);
+            device = null;
+        }
+
+        await port.open({ baudRate: 115200 });
+        await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+
+        serial_port = port;
+        serial_writer = port.writable.getWriter();
+        start_serial_read_loop(port);
+
+        device_config_loaded = false;
+        last_device_descriptor_number = null;
+
+        success = await check_device_version();
+        if (success) {
+            await set_monitor_enabled(monitor_enabled);
+            await get_usages_from_device();
+            setup_usages_modals();
+            bluetooth_buttons_set_visibility(false);
+            if (!ui_state.dirty) {
+                await load_from_device_internal({ auto: true, via_serial: true });
+            } else {
+                display_info_notice('Device connected via Web Serial. Your unsaved editor changes were kept — click "Load from device" to read the device\'s saved configuration, or "Save to device" to apply your changes.');
+            }
+        }
+    } catch (e) {
+        if (e && e.name === 'NotFoundError') {
+            // User cancelled the serial port picker
+        } else {
+            display_error(e);
+        }
+    }
+
+    if (did_select_port && !success) {
+        await close_serial_port();
+        device_config_loaded = false;
+        last_device_descriptor_number = null;
+    }
+
+    device_buttons_set_disabled_state(!is_device_connected());
+
     busy = false;
 }
 
 async function load_from_device() {
-    if (device == null) {
+    if (!is_device_connected()) {
         return;
     }
 
@@ -405,14 +703,14 @@ async function load_from_device() {
         display_error(e);
     }
 
-    if (device != null) {
+    if (is_device_connected()) {
         document.getElementById('load_from_device').disabled = false;
     }
 
     busy = false;
 }
 
-async function load_from_device_internal({ auto = false } = {}) {
+async function load_from_device_internal({ auto = false, via_serial = false } = {}) {
     await send_feature_command(GET_CONFIG);
         const [config_version, flags, unmapped_passthrough_layer_mask, partial_scroll_timeout, mapping_count, our_usage_count, their_usage_count, interval_override, tap_hold_threshold, gpio_debounce_time_ms, our_descriptor_number, macro_entry_duration, quirk_count] =
             await read_config_feature([UINT8, UINT8, UINT8, UINT32, UINT16, UINT32, UINT32, UINT8, UINT32, UINT8, UINT8, UINT8, UINT16]);
@@ -544,12 +842,13 @@ async function load_from_device_internal({ auto = false } = {}) {
 
         if (auto) {
             const count = config['mappings'].length;
-            display_info_notice('Connected and automatically loaded configuration from device (' + count + (count === 1 ? ' mapping' : ' mappings') + ').');
+            const via = via_serial ? ' via Web Serial' : '';
+            display_info_notice('Connected' + via + ' and automatically loaded configuration from device (' + count + (count === 1 ? ' mapping' : ' mappings') + ').');
         }
 }
 
 async function save_to_device(options = {}) {
-    if (device == null) {
+    if (!is_device_connected()) {
         return;
     }
 
@@ -589,7 +888,7 @@ async function save_to_device(options = {}) {
                     (!device_config_loaded ? ' and has not loaded the device\'s configuration yet' : '') +
                     '. Saving now will permanently overwrite the configuration on the device.';
                 document.getElementById('overwrite_confirm_message').innerText = msg;
-                if (device != null) {
+                if (is_device_connected()) {
                     document.getElementById('save_to_device').disabled = false;
                 }
                 busy = false;
@@ -729,7 +1028,9 @@ async function save_to_device(options = {}) {
                 }, 3000);
                 if (descriptor_changed) {
                     const newMode = config['our_descriptor_number'];
-                    if (newMode === 7 || newMode === 8 || newMode === 9) {
+                    if (newMode === 9) {
+                        display_info_notice('Configuration saved. Unplug and replug HID Remapper to apply Mode 9. After replugging, use "Open via Serial" for always-on configuration while keeping PowerScribe One compatibility (or tap BOOTSEL as a backup).');
+                    } else if (newMode === 7 || newMode === 8) {
                         display_info_notice('Configuration saved. Unplug and replug HID Remapper to apply the new strict mode. To re-enter Web Config later, tap the RP2040 BOOTSEL button while plugged in (or press LCtrl+RCtrl+LShift+Esc / LCtrl+LAlt+LShift+Esc).');
                     } else {
                         display_info_notice('Configuration saved. Unplug and replug HID Remapper for the new Emulated Device Type to take effect.');
@@ -747,7 +1048,7 @@ async function save_to_device(options = {}) {
         display_error(e);
     }
 
-    if (device != null) {
+    if (is_device_connected()) {
         document.getElementById('save_to_device').disabled = false;
     }
 
@@ -1232,6 +1533,45 @@ async function send_feature_command(command, fields = [], version = CONFIG_VERSI
     }
     add_crc(dataview);
 
+    if (serial_port != null && serial_writer != null) {
+        const frame = new Uint8Array(3 + CONFIG_SIZE);
+        frame[0] = CDC_SYNC0;
+        frame[1] = CDC_SYNC1;
+        frame[2] = CDC_MSG_SET_FEATURE;
+        frame.set(new Uint8Array(buffer), 3);
+
+        if (command === RESET_INTO_BOOTSEL) {
+            try {
+                await serial_writer.write(frame);
+            } catch (_e) {
+                // Device reboots immediately into BOOTSEL
+            }
+            return;
+        }
+
+        const ack_promise = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                if (serial_pending_ack && serial_pending_ack.resolve === resolve) {
+                    serial_pending_ack = null;
+                }
+                reject(new Error('Timed out waiting for serial device acknowledgement.'));
+            }, CDC_RESPONSE_TIMEOUT_MS);
+            serial_pending_ack = { resolve, reject, timer };
+        });
+
+        try {
+            await serial_writer.write(frame);
+        } catch (err) {
+            if (serial_pending_ack != null) {
+                clearTimeout(serial_pending_ack.timer);
+                serial_pending_ack = null;
+            }
+            throw err;
+        }
+        await ack_promise;
+        return;
+    }
+
     await device.sendFeatureReport(REPORT_ID_CONFIG, buffer);
 }
 
@@ -1240,8 +1580,31 @@ async function read_config_feature(fields = []) {
     let delay = 2;
     let data;
     while (true) {
-        const data_with_report_id = await device.receiveFeatureReport(REPORT_ID_CONFIG);
-        data = new DataView(data_with_report_id.buffer, 1);
+        if (serial_port != null && serial_writer != null) {
+            const resp_promise = new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    if (serial_pending_get && serial_pending_get.resolve === resolve) {
+                        serial_pending_get = null;
+                    }
+                    reject(new Error('Timed out waiting for serial device response.'));
+                }, CDC_RESPONSE_TIMEOUT_MS);
+                serial_pending_get = { resolve, reject, timer };
+            });
+
+            try {
+                await serial_writer.write(new Uint8Array([CDC_SYNC0, CDC_SYNC1, CDC_MSG_GET_FEATURE]));
+            } catch (err) {
+                if (serial_pending_get != null) {
+                    clearTimeout(serial_pending_get.timer);
+                    serial_pending_get = null;
+                }
+                throw err;
+            }
+            data = await resp_promise;
+        } else {
+            const data_with_report_id = await device.receiveFeatureReport(REPORT_ID_CONFIG);
+            data = new DataView(data_with_report_id.buffer, 1);
+        }
         if (data.byteLength > 0) {
             break;
         } else {
@@ -2034,7 +2397,16 @@ function hid_on_disconnect(event) {
         device = null;
         device_config_loaded = false;
         last_device_descriptor_number = null;
-        device_buttons_set_disabled_state(true);
+        device_buttons_set_disabled_state(!is_device_connected());
+    }
+}
+
+function serial_on_disconnect(event) {
+    if ((serial_port != null) && (event.target === serial_port)) {
+        close_serial_port();
+        device_config_loaded = false;
+        last_device_descriptor_number = null;
+        device_buttons_set_disabled_state(!is_device_connected());
     }
 }
 
@@ -2181,19 +2553,23 @@ function validate_ui_expressions() {
     }
 }
 
+function handle_monitor_report_data(data) {
+    document.querySelectorAll('.monitor_row').forEach((element) => {
+        element.classList.remove('bg-light');
+    });
+    for (let i = 0; i < 7; i++) {
+        const usage = "0x" + data.getUint32(i * 9, true).toString(16).padStart(8, "0");
+        const value = data.getInt32(i * 9 + 4, true);
+        const hub_port = data.getUint8(i * 9 + 8);
+        if (usage != 0) {
+            update_monitor_ui(usage, value, hub_port);
+        }
+    }
+}
+
 function input_report_received(event) {
     if (event.reportId == REPORT_ID_MONITOR) {
-        document.querySelectorAll('.monitor_row').forEach((element) => {
-            element.classList.remove('bg-light');
-        });
-        for (let i = 0; i < 7; i++) {
-            const usage = "0x" + event.data.getUint32(i * 9, true).toString(16).padStart(8, "0");
-            const value = event.data.getInt32(i * 9 + 4, true);
-            const hub_port = event.data.getUint8(i * 9 + 8);
-            if (usage != 0) {
-                update_monitor_ui(usage, value, hub_port);
-            }
-        }
+        handle_monitor_report_data(event.data);
     }
 }
 
@@ -2242,7 +2618,7 @@ function monitor_clear() {
 
 async function set_monitor_enabled(enabled) {
     monitor_enabled = enabled;
-    if (device != null) {
+    if (is_device_connected()) {
         await send_feature_command(SET_MONITOR_ENABLED, [[UINT8, monitor_enabled ? 1 : 0]]);
     }
 }

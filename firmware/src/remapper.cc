@@ -1568,7 +1568,8 @@ bool send_monitor_report(send_report_t do_send_report) {
     if ((monitor_usages_queued == 0) || suspended) {
         return false;
     }
-    if (hides_web_config_descriptor(our_descriptor->idx) && !temp_config_override) {
+    if (hides_web_config_descriptor(our_descriptor->idx) && !temp_config_override &&
+        !has_cdc_config_descriptor(our_descriptor->idx)) {
         monitor_usages_queued = 0;
         return false;
     }

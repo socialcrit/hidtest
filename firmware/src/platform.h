@@ -21,4 +21,7 @@ uint64_t get_unique_id();
 uint32_t get_gpio_valid_pins_mask();
 void set_gpio_inout_masks(uint32_t in_mask, uint32_t out_mask);
 
+void cdc_config_task();
+bool cdc_send_monitor_report(const uint8_t* payload, uint16_t len);
+
 #endif

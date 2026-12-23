@@ -56,6 +56,145 @@ enum {
 #define EPNUM_CONFIG     0x83
 #define EPNUM_AUDIO_OUT  0x04
 #define EPNUM_AUDIO_IN   0x84
+#define EPNUM_CDC_NOTIF  0x85
+#define EPNUM_CDC_OUT    0x06
+#define EPNUM_CDC_IN     0x86
+
+static constexpr uint8_t CDC_SYNC0 = 0xA5;
+static constexpr uint8_t CDC_SYNC1 = 0x5A;
+static constexpr uint8_t CDC_MSG_SET_FEATURE = 0x01;  // Host -> Device: + CONFIG_SIZE bytes
+static constexpr uint8_t CDC_MSG_GET_FEATURE = 0x02;  // Host -> Device: 0 bytes
+static constexpr uint8_t CDC_MSG_SET_ACK = 0x81;      // Device -> Host: + 1 status byte (0x00)
+static constexpr uint8_t CDC_MSG_GET_RESP = 0x82;     // Device -> Host: + CONFIG_SIZE bytes
+static constexpr uint8_t CDC_MSG_MONITOR = 0x83;      // Device -> Host: + 63 bytes monitor payload
+static constexpr uint8_t CDC_MSG_GET_EMPTY = 0x84;    // Device -> Host: + 1 status byte (0x00)
+
+enum class CdcRxState : uint8_t {
+    WAIT_SYNC0,
+    WAIT_SYNC1,
+    WAIT_TYPE,
+    WAIT_SET_PAYLOAD,
+};
+
+static CdcRxState cdc_rx_state = CdcRxState::WAIT_SYNC0;
+static uint8_t cdc_rx_buf[CONFIG_SIZE] = { 0 };
+static uint8_t cdc_rx_pos = 0;
+static bool cdc_ack_pending = false;
+static bool cdc_get_report_pending = false;
+
+static void cdc_reset_state() {
+    cdc_rx_state = CdcRxState::WAIT_SYNC0;
+    cdc_rx_pos = 0;
+    cdc_ack_pending = false;
+    cdc_get_report_pending = false;
+}
+
+static void cdc_flush_pending_tx() {
+    if (cdc_ack_pending && (tud_cdc_write_available() >= 4u)) {
+        uint8_t ack[4] = { CDC_SYNC0, CDC_SYNC1, CDC_MSG_SET_ACK, 0x00 };
+        tud_cdc_write(ack, sizeof(ack));
+        tud_cdc_write_flush();
+        cdc_ack_pending = false;
+    }
+
+    if (cdc_get_report_pending && !need_to_persist_config &&
+        (tud_cdc_write_available() >= (uint32_t) (3 + CONFIG_SIZE))) {
+        uint8_t resp[CONFIG_SIZE] = { 0 };
+        uint16_t len = handle_get_report1(REPORT_ID_CONFIG, resp, CONFIG_SIZE);
+        if (len == CONFIG_SIZE) {
+            uint8_t hdr[3] = { CDC_SYNC0, CDC_SYNC1, CDC_MSG_GET_RESP };
+            tud_cdc_write(hdr, sizeof(hdr));
+            tud_cdc_write(resp, CONFIG_SIZE);
+            tud_cdc_write_flush();
+        } else {
+            uint8_t empty[4] = { CDC_SYNC0, CDC_SYNC1, CDC_MSG_GET_EMPTY, 0x00 };
+            tud_cdc_write(empty, sizeof(empty));
+            tud_cdc_write_flush();
+        }
+        cdc_get_report_pending = false;
+    }
+}
+
+void cdc_config_task() {
+    if ((our_descriptor == nullptr) || !has_cdc_config_descriptor(our_descriptor->idx) || temp_config_override) {
+        return;
+    }
+
+    cdc_flush_pending_tx();
+
+    // Pause reading new frames while a reply is pending so replies never interleave
+    // or overwrite last_config_command before the host receives its response.
+    while (!cdc_ack_pending && !cdc_get_report_pending && (tud_cdc_available() > 0u)) {
+        int32_t ch = tud_cdc_read_char();
+        if (ch < 0) {
+            break;
+        }
+        uint8_t b = (uint8_t) ch;
+        switch (cdc_rx_state) {
+            case CdcRxState::WAIT_SYNC0:
+                if (b == CDC_SYNC0) {
+                    cdc_rx_state = CdcRxState::WAIT_SYNC1;
+                }
+                break;
+            case CdcRxState::WAIT_SYNC1:
+                if (b == CDC_SYNC1) {
+                    cdc_rx_state = CdcRxState::WAIT_TYPE;
+                } else if (b != CDC_SYNC0) {
+                    cdc_rx_state = CdcRxState::WAIT_SYNC0;
+                }
+                break;
+            case CdcRxState::WAIT_TYPE:
+                if (b == CDC_MSG_SET_FEATURE) {
+                    cdc_rx_pos = 0;
+                    cdc_rx_state = CdcRxState::WAIT_SET_PAYLOAD;
+                } else if (b == CDC_MSG_GET_FEATURE) {
+                    cdc_get_report_pending = true;
+                    cdc_rx_state = CdcRxState::WAIT_SYNC0;
+                } else if (b == CDC_SYNC0) {
+                    cdc_rx_state = CdcRxState::WAIT_SYNC1;
+                } else {
+                    cdc_rx_state = CdcRxState::WAIT_SYNC0;
+                }
+                break;
+            case CdcRxState::WAIT_SET_PAYLOAD:
+                cdc_rx_buf[cdc_rx_pos++] = b;
+                if (cdc_rx_pos >= CONFIG_SIZE) {
+                    cdc_rx_pos = 0;
+                    cdc_rx_state = CdcRxState::WAIT_SYNC0;
+                    handle_set_report1(REPORT_ID_CONFIG, cdc_rx_buf, CONFIG_SIZE);
+                    cdc_ack_pending = true;
+                }
+                break;
+        }
+    }
+
+    cdc_flush_pending_tx();
+}
+
+bool cdc_send_monitor_report(const uint8_t* payload, uint16_t len) {
+    if (!tud_cdc_connected()) {
+        return false;
+    }
+    if (tud_cdc_write_available() < (uint32_t) (3 + len)) {
+        return false;
+    }
+    uint8_t hdr[3] = { CDC_SYNC0, CDC_SYNC1, CDC_MSG_MONITOR };
+    tud_cdc_write(hdr, sizeof(hdr));
+    tud_cdc_write(payload, len);
+    tud_cdc_write_flush();
+    return true;
+}
+
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
+    (void) itf;
+    (void) rts;
+    if (!dtr) {
+        cdc_reset_state();
+        if ((our_descriptor != nullptr) && has_cdc_config_descriptor(our_descriptor->idx) && !temp_config_override) {
+            monitor_enabled = false;
+        }
+    }
+}
 
 static uint8_t powermic_feature_report[39] = { 0 };
 
@@ -399,13 +538,17 @@ const uint8_t configuration_descriptor8[] = {
 };
 static_assert(sizeof(configuration_descriptor8) == MODE8_CONFIG_TOTAL_LEN, "configuration_descriptor8 length mismatch");
 
-// Mode 9: Strict VEC USB Footpedal (05F3:00FF) + Strict Keyboard/Mouse ONLY (2 interfaces, NO Consumer Control, NO Web Config)
-// Ensures MI_00 (0x0C:0x03) is the sole non-exclusive HID collection under 05F3:00FF for PowerScribe One.
+// Mode 9: Strict VEC USB Footpedal (05F3:00FF) + Strict Keyboard/Mouse + USB CDC Serial Config
+// Interfaces 0-1: VEC Footpedal HID (0x0C:0x03) + Strict KB/Mouse HID (zero extra HID interfaces for PowerScribe One)
+// Interfaces 2-3: USB CDC (Serial) IAD for always-on Web Serial configuration without BOOTSEL
+#define MODE9_CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN + TUD_CDC_DESC_LEN)
 const uint8_t configuration_descriptor9[] = {
-    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, 4, 0, MODE9_CONFIG_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
     TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_CDC_DESCRIPTOR(2, 0, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
 };
+static_assert(sizeof(configuration_descriptor9) == MODE9_CONFIG_TOTAL_LEN, "configuration_descriptor9 length mismatch");
 
 static uint8_t active_config_desc[256] = { 0 };
 static_assert(sizeof(configuration_descriptor8) <= sizeof(active_config_desc), "active_config_desc buffer too small");
@@ -453,24 +596,37 @@ static uint16_t get_hid_report_descriptor_length(uint8_t itf) {
 uint8_t const* tud_descriptor_device_cb() {
     if (temp_config_override) {
         desc_device.bcdUSB = 0x0200;
+        desc_device.bDeviceClass = 0x00;
+        desc_device.bDeviceSubClass = 0x00;
+        desc_device.bDeviceProtocol = 0x00;
         desc_device.idVendor = RECOVERY_USB_VID;
         desc_device.idProduct = RECOVERY_USB_PID;
         desc_device.bcdDevice = 0x0100;
         desc_device.iSerialNumber = 0x03;
     } else if (is_powermic_descriptor(our_descriptor->idx)) {
         desc_device.bcdUSB = 0x0110;
+        desc_device.bDeviceClass = 0x00;
+        desc_device.bDeviceSubClass = 0x00;
+        desc_device.bDeviceProtocol = 0x00;
         desc_device.idVendor = our_descriptor->vid;
         desc_device.idProduct = our_descriptor->pid;
         desc_device.bcdDevice = our_descriptor->bcd_device;
         desc_device.iSerialNumber = 0x00;
-    } else if (is_strict_pedal_descriptor(our_descriptor->idx)) {
-        desc_device.bcdUSB = 0x0110;
+    } else if (has_cdc_config_descriptor(our_descriptor->idx)) {
+        // Composite device with CDC Interface Association Descriptor (IAD)
+        desc_device.bcdUSB = 0x0200;
+        desc_device.bDeviceClass = TUSB_CLASS_MISC;
+        desc_device.bDeviceSubClass = MISC_SUBCLASS_COMMON;
+        desc_device.bDeviceProtocol = MISC_PROTOCOL_IAD;
         desc_device.idVendor = USB_VID;
         desc_device.idProduct = USB_PID;
         desc_device.bcdDevice = our_descriptor->bcd_device;
         desc_device.iSerialNumber = 0x03;
     } else {
         desc_device.bcdUSB = 0x0200;
+        desc_device.bDeviceClass = 0x00;
+        desc_device.bDeviceSubClass = 0x00;
+        desc_device.bDeviceProtocol = 0x00;
         desc_device.idVendor = (our_descriptor->vid != 0) ? our_descriptor->vid : USB_VID;
         desc_device.idProduct = (our_descriptor->pid != 0) ? our_descriptor->pid : USB_PID;
         desc_device.bcdDevice = our_descriptor->bcd_device;
@@ -657,6 +813,7 @@ void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
 
 void tud_mount_cb() {
     reset_resolution_multiplier();
+    cdc_reset_state();
     memset(last_powermic_input_report, 0, sizeof(last_powermic_input_report));
     memset(last_pedal_input_report, 0, sizeof(last_pedal_input_report));
     powermic_report_pending = false;
