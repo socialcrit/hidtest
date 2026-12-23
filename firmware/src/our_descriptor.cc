@@ -147,7 +147,10 @@ const uint8_t our_report_descriptor_kb_mouse[] = {
     0x75, 0x01,                //   Report Size (1)
     0x81, 0x02,                //   Input (Data,Var,Abs)
     0x95, 0x01,                //   Report Count (1)
-    0x75, 0x0D,                //   Report Size (13)
+    0x75, 0x05,                //   Report Size (5)
+    0x81, 0x01,                //   Input (Const,Ary,Abs)
+    0x95, 0x01,                //   Report Count (1)
+    0x75, 0x08,                //   Report Size (8)
     0x81, 0x01,                //   Input (Const,Ary,Abs)
     0xC0,                      // End Collection
 
@@ -312,7 +315,10 @@ const uint8_t our_report_descriptor_absolute[] = {
     0x75, 0x01,                //   Report Size (1)
     0x81, 0x02,                //   Input (Data,Var,Abs)
     0x95, 0x01,                //   Report Count (1)
-    0x75, 0x0D,                //   Report Size (13)
+    0x75, 0x05,                //   Report Size (5)
+    0x81, 0x01,                //   Input (Const,Ary,Abs)
+    0x95, 0x01,                //   Report Count (1)
+    0x75, 0x08,                //   Report Size (8)
     0x81, 0x01,                //   Input (Const,Ary,Abs)
     0xC0,                      // End Collection
 
@@ -1007,7 +1013,7 @@ uint8_t const our_report_descriptor_xac_compat[] = {
     0xC0,              // End Collection
 };
 
-// Standalone Report-ID-less descriptor exposed on USB Interface 0 (MI_00)
+// Genuine 35-byte Report-ID-less VEC Infinity Footpedal (05F3:00FF) HID descriptor exposed on USB Interface 0 (MI_00)
 const uint8_t pedal_report_descriptor[] = {
     0x05, 0x0C,  // Usage Page (Consumer)
     0x09, 0x03,  // Usage (Programmable Buttons)
@@ -1021,7 +1027,10 @@ const uint8_t pedal_report_descriptor[] = {
     0x75, 0x01,  //   Report Size (1)
     0x81, 0x02,  //   Input (Data,Var,Abs)
     0x95, 0x01,  //   Report Count (1)
-    0x75, 0x0D,  //   Report Size (13 bits constant padding = 2 bytes total)
+    0x75, 0x05,  //   Report Size (5)
+    0x81, 0x01,  //   Input (Const,Ary,Abs)
+    0x95, 0x01,  //   Report Count (1)
+    0x75, 0x08,  //   Report Size (8)
     0x81, 0x01,  //   Input (Const,Ary,Abs)
     0xC0         // End Collection
 };
@@ -1086,7 +1095,7 @@ uint16_t kb_mouse_handle_get_report(uint8_t report_id, uint8_t* buffer, uint16_t
 }
 
 bool kb_mouse_should_cause_wakeup(uint8_t report_id, const uint8_t* buffer, uint16_t len) {
-    if ((report_id == REPORT_ID_KEYBOARD) || (report_id == REPORT_ID_CONSUMER) || (report_id == REPORT_ID_POWERMIC)) {
+    if ((report_id == 0) || (report_id == REPORT_ID_KEYBOARD) || (report_id == REPORT_ID_CONSUMER) || (report_id == REPORT_ID_POWERMIC)) {
         for (uint16_t i = 0; i < len; i++) {
             if (buffer[i] != 0) {
                 return true;
@@ -1178,6 +1187,7 @@ const our_descriptor_def_t our_descriptors[] = {
         .idx = 0,
         .descriptor = our_report_descriptor_kb_mouse,
         .descriptor_length = sizeof(our_report_descriptor_kb_mouse),
+        .bcd_device = 0x0101,
         .host_descriptor = host_report_descriptor_kb_mouse,
         .host_descriptor_length = sizeof(host_report_descriptor_kb_mouse),
         .handle_received_report = do_handle_received_report,
@@ -1190,6 +1200,7 @@ const our_descriptor_def_t our_descriptors[] = {
         .idx = 1,
         .descriptor = our_report_descriptor_absolute,
         .descriptor_length = sizeof(our_report_descriptor_absolute),
+        .bcd_device = 0x0102,
         .host_descriptor = host_report_descriptor_absolute,
         .host_descriptor_length = sizeof(host_report_descriptor_absolute),
         .handle_received_report = do_handle_received_report,

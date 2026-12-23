@@ -1460,6 +1460,7 @@ void process_mapping(bool auto_repeat) {
                                           : sizeof(pending_pedal_report);
                     memset(pending_pedal_report, 0, sizeof(pending_pedal_report));
                     memcpy(pending_pedal_report, reports[report_id], copy_len);
+                    memcpy(last_pedal_input_report, pending_pedal_report, sizeof(last_pedal_input_report));
                     pedal_report_pending = true;
                 }
             } else if (or_items == OR_BUFSIZE) {
@@ -2154,6 +2155,7 @@ void reset_state() {
     pedal_report_pending = false;
     memset(pending_powermic_report, 0, sizeof(pending_powermic_report));
     memset(pending_pedal_report, 0, sizeof(pending_pedal_report));
+    memset(last_pedal_input_report, 0, sizeof(last_pedal_input_report));
 }
 
 void set_monitor_enabled(bool enabled) {

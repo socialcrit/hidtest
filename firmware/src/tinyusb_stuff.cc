@@ -266,8 +266,12 @@ static usbd_class_driver_t const uac1_stub_driver = {
 };
 
 extern "C" usbd_class_driver_t const* usbd_app_driver_get_cb(uint8_t* driver_count) {
-    *driver_count = 1;
-    return &uac1_stub_driver;
+    if ((our_descriptor != nullptr) && is_powermic_audio_composite_descriptor(our_descriptor->idx)) {
+        *driver_count = 1;
+        return &uac1_stub_driver;
+    }
+    *driver_count = 0;
+    return NULL;
 }
 
 tusb_desc_device_t desc_device = {
@@ -290,63 +294,66 @@ tusb_desc_device_t desc_device = {
     .bNumConfigurations = 0x01,
 };
 
+// All configuration descriptors below are pure compile-time .rodata constants; their HID
+// wDescriptorLength fields are patched from our_descriptor lengths in tud_descriptor_configuration_cb()
+// to guarantee exact length matching with zero C++ static initialization order hazards.
 const uint8_t configuration_descriptor0[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[0].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 const uint8_t configuration_descriptor1[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, our_descriptors[1].host_descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 const uint8_t configuration_descriptor2[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN + TUD_HID_INOUT_DESC_LEN + TUD_HID_DESC_LEN, 0, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_INOUT_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, our_descriptors[2].descriptor_length, 0x02, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
+    TUD_HID_INOUT_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, 0, 0x02, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 const uint8_t configuration_descriptor3[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, 0, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, our_descriptors[3].descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 const uint8_t configuration_descriptor4[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN + TUD_HID_INOUT_DESC_LEN + TUD_HID_DESC_LEN, 0, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_INOUT_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, our_descriptors[4].descriptor_length, 0x02, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
+    TUD_HID_INOUT_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, 0, 0x02, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 const uint8_t configuration_descriptor5[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, 0, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, pedal_report_descriptor_length, EPNUM_PEDAL, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, our_descriptors[5].descriptor_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 // Mode 6: Nuance PowerMic II + Strict Keyboard/Mouse + Web Config (3 interfaces)
 // Also used during temporary Web Config recovery override (with fresh CAFE:BAF2 VID/PID).
 const uint8_t configuration_descriptor6[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, TUD_CONFIG_DESC_LEN + 3 * TUD_HID_DESC_LEN, 0, 100),
-    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, host_report_descriptor_kb_mouse_strict_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, config_report_descriptor_length, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 4, 10),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
 // Mode 7: Strict Nuance PowerMic II — Keyboard + PowerMic ONLY (2 interfaces, NO Mouse, NO Web Config)
 // Matches socialcrit/qmk-dictation-hid interface layout: Itf 0 = Pure Keyboard, Itf 1 = PowerMic II HID.
 const uint8_t configuration_descriptor7[] = {
     TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN, 0, 100),
-    TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_KEYBOARD, host_report_descriptor_kb_strict_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
-    TUD_HID_DESCRIPTOR(1, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
+    TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(1, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 4, 10),
 };
 
 // Mode 8: Full Composite Nuance PowerMic II (PowerScribe One recommended, NO Web Config)
@@ -385,12 +392,15 @@ const uint8_t configuration_descriptor8[] = {
     7,  0x25, 0x01, 0x00, 0x00, 0x00, 0x00,
 
     // Interface 3 (MI_03): PowerMic II HID (25 bytes -> TinyUSB hid_id 0)
-    TUD_HID_DESCRIPTOR(3, 0, HID_ITF_PROTOCOL_NONE, powermic_report_descriptor_length, EPNUM_PEDAL, 4, 10),
+    TUD_HID_DESCRIPTOR(3, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 4, 10),
 
     // Interface 4 (MI_04): Strict Keyboard + Mouse HID (25 bytes -> TinyUSB hid_id 1)
-    TUD_HID_DESCRIPTOR(4, 0, HID_ITF_PROTOCOL_KEYBOARD, host_report_descriptor_kb_mouse_strict_length, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(4, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 static_assert(sizeof(configuration_descriptor8) == MODE8_CONFIG_TOTAL_LEN, "configuration_descriptor8 length mismatch");
+
+static uint8_t active_config_desc[256] = { 0 };
+static_assert(sizeof(configuration_descriptor8) <= sizeof(active_config_desc), "active_config_desc buffer too small");
 
 const uint8_t* configuration_descriptors[] = {
     configuration_descriptor0,
@@ -412,6 +422,22 @@ char const* string_desc_arr[] = {
     "123456789012",                // 3: Serial Number
 };
 
+static uint16_t get_hid_report_descriptor_length(uint8_t itf) {
+    uint8_t pm_itf = pedal_or_powermic_hid_itf(our_descriptor->idx, temp_config_override);
+    uint8_t main_itf = main_hid_itf(our_descriptor->idx, temp_config_override);
+    if (itf == pm_itf) {
+        return (uint16_t) (is_powermic_descriptor(our_descriptor->idx) ? powermic_report_descriptor_length : pedal_report_descriptor_length);
+    } else if (itf == main_itf) {
+        if (temp_config_override && is_powermic_kb_only_descriptor(our_descriptor->idx)) {
+            return (uint16_t) host_report_descriptor_kb_mouse_strict_length;
+        }
+        return (uint16_t) ((our_descriptor->host_descriptor != nullptr) ? our_descriptor->host_descriptor_length : our_descriptor->descriptor_length);
+    } else if (itf == ITF_NUM_CONFIG) {
+        return (uint16_t) config_report_descriptor_length;
+    }
+    return 0;
+}
+
 // Invoked when received GET DEVICE DESCRIPTOR
 // Application return pointer to descriptor
 uint8_t const* tud_descriptor_device_cb() {
@@ -420,16 +446,19 @@ uint8_t const* tud_descriptor_device_cb() {
         desc_device.idVendor = RECOVERY_USB_VID;
         desc_device.idProduct = RECOVERY_USB_PID;
         desc_device.bcdDevice = 0x0100;
+        desc_device.iSerialNumber = 0x03;
     } else if (is_powermic_descriptor(our_descriptor->idx)) {
         desc_device.bcdUSB = 0x0110;
         desc_device.idVendor = our_descriptor->vid;
         desc_device.idProduct = our_descriptor->pid;
         desc_device.bcdDevice = our_descriptor->bcd_device;
+        desc_device.iSerialNumber = 0x00;
     } else {
         desc_device.bcdUSB = 0x0200;
         desc_device.idVendor = (our_descriptor->vid != 0) ? our_descriptor->vid : USB_VID;
         desc_device.idProduct = (our_descriptor->pid != 0) ? our_descriptor->pid : USB_PID;
         desc_device.bcdDevice = our_descriptor->bcd_device;
+        desc_device.iSerialNumber = 0x03;
     }
     return (uint8_t const*) &desc_device;
 }
@@ -439,10 +468,30 @@ uint8_t const* tud_descriptor_device_cb() {
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const* tud_descriptor_configuration_cb(uint8_t index) {
     (void) index;
-    if (is_powermic_descriptor(our_descriptor->idx) && temp_config_override) {
-        return configuration_descriptor6;
+    uint8_t const* src = (is_powermic_descriptor(our_descriptor->idx) && temp_config_override)
+                             ? configuration_descriptor6
+                             : configuration_descriptors[our_descriptor->idx];
+    uint16_t total_len = (uint16_t) src[2] | ((uint16_t) src[3] << 8);
+    if (total_len > sizeof(active_config_desc)) {
+        return src;
     }
-    return configuration_descriptors[our_descriptor->idx];
+    memcpy(active_config_desc, src, total_len);
+    uint16_t pos = 0;
+    uint8_t hid_itf = 0;
+    while (pos + 2 <= total_len) {
+        uint8_t dlen = active_config_desc[pos];
+        uint8_t dtype = active_config_desc[pos + 1];
+        if ((dlen == 0) || (pos + dlen > total_len)) {
+            break;
+        }
+        if ((dtype == HID_DESC_TYPE_HID) && (dlen >= 9)) {
+            uint16_t rlen = get_hid_report_descriptor_length(hid_itf++);
+            active_config_desc[pos + 7] = (uint8_t) (rlen & 0xFF);
+            active_config_desc[pos + 8] = (uint8_t) ((rlen >> 8) & 0xFF);
+        }
+        pos += dlen;
+    }
+    return active_config_desc;
 }
 
 // Invoked when received GET HID REPORT DESCRIPTOR
@@ -542,6 +591,10 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
                 buffer[0] = powermic_record_led_state ? 1 : 0;
                 return 1;
             }
+        } else if (report_type == HID_REPORT_TYPE_INPUT) {
+            uint16_t len = (reqlen < sizeof(last_pedal_input_report)) ? reqlen : sizeof(last_pedal_input_report);
+            memcpy(buffer, last_pedal_input_report, len);
+            return len;
         }
         return 0;
     } else if (itf == main_itf) {
@@ -588,6 +641,7 @@ void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
 void tud_mount_cb() {
     reset_resolution_multiplier();
     memset(last_powermic_input_report, 0, sizeof(last_powermic_input_report));
+    memset(last_pedal_input_report, 0, sizeof(last_pedal_input_report));
     powermic_report_pending = false;
     pedal_report_pending = false;
     if (powermic_record_led_state) {
