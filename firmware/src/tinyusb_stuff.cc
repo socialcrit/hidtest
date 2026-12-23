@@ -487,22 +487,30 @@ const uint8_t configuration_descriptor6[] = {
     TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_CONFIG, CFG_TUD_HID_EP_BUFSIZE, 1),
 };
 
-// Mode 7: Strict Nuance PowerMic II — Keyboard + PowerMic ONLY (2 interfaces, NO Mouse, NO Web Config)
-// Matches socialcrit/qmk-dictation-hid interface layout: Itf 0 = Pure Keyboard, Itf 1 = PowerMic II HID.
+// Mode 7: Strict Nuance PowerMic II — Keyboard + PowerMic + USB CDC Serial Config
+// Interfaces 0-1: Pure Keyboard (hid_id 0) + PowerMic II HID (hid_id 1) — zero extra HID interfaces
+// Interfaces 2-3: USB CDC (Serial) IAD for always-on Web Serial configuration without BOOTSEL
+#define MODE7_CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN + TUD_CDC_DESC_LEN)
 const uint8_t configuration_descriptor7[] = {
-    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_HID_DESC_LEN, 0, 100),
+    TUD_CONFIG_DESCRIPTOR(1, 4, 0, MODE7_CONFIG_TOTAL_LEN, 0, 100),
     TUD_HID_DESCRIPTOR(0, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
     TUD_HID_DESCRIPTOR(1, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 4, 10),
+    TUD_CDC_DESCRIPTOR(2, 0, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
 };
+static_assert(sizeof(configuration_descriptor7) == MODE7_CONFIG_TOTAL_LEN, "configuration_descriptor7 length mismatch");
 
-// Mode 8: Full Composite Nuance PowerMic II (PowerScribe One recommended, NO Web Config)
-// Interfaces 0-2: UAC1 Audio Control + Speaker OUT + Microphone IN (16kHz 16-bit mono PCM stub)
+// Mode 8: Full Composite Nuance PowerMic II + USB CDC Serial Config (PowerScribe One recommended)
+// Interfaces 0-2 (grouped by Audio IAD): UAC1 Audio Control + Speaker OUT + Microphone IN (16kHz 16-bit mono PCM stub)
 // Interface 3 (MI_03): Exact 64-byte PowerMic II HID (TinyUSB hid_id 0)
 // Interface 4 (MI_04): Strict Keyboard + Mouse HID (TinyUSB hid_id 1)
-#define MODE8_CONFIG_TOTAL_LEN 242
+// Interfaces 5-6 (grouped by CDC IAD): USB CDC (Serial) for always-on Web Serial configuration
+#define MODE8_CONFIG_TOTAL_LEN (242 + 8 + TUD_CDC_DESC_LEN)
 const uint8_t configuration_descriptor8[] = {
     // Configuration Descriptor (9 bytes)
-    TUD_CONFIG_DESCRIPTOR(1, 5, 0, MODE8_CONFIG_TOTAL_LEN, 0, 100),
+    TUD_CONFIG_DESCRIPTOR(1, 7, 0, MODE8_CONFIG_TOTAL_LEN, 0, 100),
+
+    // Interface Association Descriptor for UAC1 Audio Function (Interfaces 0-2, 8 bytes)
+    8, TUSB_DESC_INTERFACE_ASSOCIATION, 0, 3, TUSB_CLASS_AUDIO, 0x00, 0x00, 0,
 
     // Interface 0: UAC1 Audio Control (79 bytes: 9 std + 70 class-specific)
     9, TUSB_DESC_INTERFACE, 0, 0, 0, TUSB_CLASS_AUDIO, 0x01, 0x00, 0,
@@ -535,6 +543,9 @@ const uint8_t configuration_descriptor8[] = {
 
     // Interface 4 (MI_04): Strict Keyboard + Mouse HID (25 bytes -> TinyUSB hid_id 1)
     TUD_HID_DESCRIPTOR(4, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+
+    // Interfaces 5-6 (MI_05): USB CDC Serial Config (66 bytes)
+    TUD_CDC_DESCRIPTOR(5, 0, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
 };
 static_assert(sizeof(configuration_descriptor8) == MODE8_CONFIG_TOTAL_LEN, "configuration_descriptor8 length mismatch");
 
@@ -550,7 +561,8 @@ const uint8_t configuration_descriptor9[] = {
 };
 static_assert(sizeof(configuration_descriptor9) == MODE9_CONFIG_TOTAL_LEN, "configuration_descriptor9 length mismatch");
 
-static uint8_t active_config_desc[256] = { 0 };
+static uint8_t active_config_desc[384] = { 0 };
+static_assert(sizeof(configuration_descriptor7) <= sizeof(active_config_desc), "active_config_desc buffer too small");
 static_assert(sizeof(configuration_descriptor8) <= sizeof(active_config_desc), "active_config_desc buffer too small");
 static_assert(sizeof(configuration_descriptor9) <= sizeof(active_config_desc), "active_config_desc buffer too small");
 
@@ -603,7 +615,19 @@ uint8_t const* tud_descriptor_device_cb() {
         desc_device.idProduct = RECOVERY_USB_PID;
         desc_device.bcdDevice = 0x0100;
         desc_device.iSerialNumber = 0x03;
+    } else if (has_cdc_config_descriptor(our_descriptor->idx)) {
+        // Composite device with CDC Interface Association Descriptor (IAD):
+        // Modes 7 & 8 (PowerMic II 0554:1001) and Mode 9 (VEC Footpedal 05F3:00FF)
+        desc_device.bcdUSB = 0x0200;
+        desc_device.bDeviceClass = TUSB_CLASS_MISC;
+        desc_device.bDeviceSubClass = MISC_SUBCLASS_COMMON;
+        desc_device.bDeviceProtocol = MISC_PROTOCOL_IAD;
+        desc_device.idVendor = (our_descriptor->vid != 0) ? our_descriptor->vid : USB_VID;
+        desc_device.idProduct = (our_descriptor->pid != 0) ? our_descriptor->pid : USB_PID;
+        desc_device.bcdDevice = our_descriptor->bcd_device;
+        desc_device.iSerialNumber = is_powermic_descriptor(our_descriptor->idx) ? 0x00 : 0x03;
     } else if (is_powermic_descriptor(our_descriptor->idx)) {
+        // Mode 6: PowerMic II + WebHID Config (no IAD)
         desc_device.bcdUSB = 0x0110;
         desc_device.bDeviceClass = 0x00;
         desc_device.bDeviceSubClass = 0x00;
@@ -612,16 +636,6 @@ uint8_t const* tud_descriptor_device_cb() {
         desc_device.idProduct = our_descriptor->pid;
         desc_device.bcdDevice = our_descriptor->bcd_device;
         desc_device.iSerialNumber = 0x00;
-    } else if (has_cdc_config_descriptor(our_descriptor->idx)) {
-        // Composite device with CDC Interface Association Descriptor (IAD)
-        desc_device.bcdUSB = 0x0200;
-        desc_device.bDeviceClass = TUSB_CLASS_MISC;
-        desc_device.bDeviceSubClass = MISC_SUBCLASS_COMMON;
-        desc_device.bDeviceProtocol = MISC_PROTOCOL_IAD;
-        desc_device.idVendor = USB_VID;
-        desc_device.idProduct = USB_PID;
-        desc_device.bcdDevice = our_descriptor->bcd_device;
-        desc_device.iSerialNumber = 0x03;
     } else {
         desc_device.bcdUSB = 0x0200;
         desc_device.bDeviceClass = 0x00;

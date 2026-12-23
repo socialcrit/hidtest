@@ -38,7 +38,7 @@ inline bool hides_web_config_descriptor(uint8_t idx) {
 }
 
 inline bool has_cdc_config_descriptor(uint8_t idx) {
-    return (idx == 9);
+    return (idx == 7) || (idx == 8) || (idx == 9);
 }
 
 inline bool supports_config_override(uint8_t idx) {
@@ -58,8 +58,8 @@ inline bool is_powermic_audio_composite_descriptor(uint8_t idx) {
 }
 
 // TinyUSB HID instance index (ordinal among HID interfaces in the active configuration):
-// Mode 7 (!override): Interface 0 = Strict Keyboard (hid_id 0), Interface 1 = PowerMic II (hid_id 1)
-// Mode 8 (!override): Interfaces 0-2 = UAC1 Audio, Interface 3 = PowerMic II (hid_id 0), Interface 4 = KB/Mouse (hid_id 1)
+// Mode 7 (!override): Interface 0 = Strict Keyboard (hid_id 0), Interface 1 = PowerMic II (hid_id 1), Interfaces 2-3 = USB CDC Serial Config
+// Mode 8 (!override): Interfaces 0-2 = UAC1 Audio, Interface 3 = PowerMic II (hid_id 0), Interface 4 = KB/Mouse (hid_id 1), Interfaces 5-6 = USB CDC Serial Config
 // Mode 9 (!override): Interface 0 = VEC Footpedal (hid_id 0), Interface 1 = Strict KB/Mouse (hid_id 1), Interfaces 2-3 = USB CDC Serial Config
 // Modes 0-6 & recovery override: Interface 0 = Pedal/PowerMic (hid_id 0), Interface 1 = Main HID (hid_id 1), Interface 2 = Web Config (hid_id 2)
 inline uint8_t pedal_or_powermic_hid_itf(uint8_t idx, bool config_override) {

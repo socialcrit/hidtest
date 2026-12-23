@@ -1028,10 +1028,8 @@ async function save_to_device(options = {}) {
                 }, 3000);
                 if (descriptor_changed) {
                     const newMode = config['our_descriptor_number'];
-                    if (newMode === 9) {
-                        display_info_notice('Configuration saved. Unplug and replug HID Remapper to apply Mode 9. After replugging, use "Open via Serial" for always-on configuration while keeping PowerScribe One compatibility (or tap BOOTSEL as a backup).');
-                    } else if (newMode === 7 || newMode === 8) {
-                        display_info_notice('Configuration saved. Unplug and replug HID Remapper to apply the new strict mode. To re-enter Web Config later, tap the RP2040 BOOTSEL button while plugged in (or press LCtrl+RCtrl+LShift+Esc / LCtrl+LAlt+LShift+Esc).');
+                    if (newMode === 7 || newMode === 8 || newMode === 9) {
+                        display_info_notice('Configuration saved. Unplug and replug HID Remapper to apply Mode ' + newMode + '. After replugging, use "Open via Serial" for always-on configuration while keeping PowerScribe One compatibility (or tap BOOTSEL as a backup).');
                     } else {
                         display_info_notice('Configuration saved. Unplug and replug HID Remapper for the new Emulated Device Type to take effect.');
                     }
