@@ -10431,7 +10431,7 @@ const examples = [
         }
     },
     {
-        'description': 'Nuance PowerMic II Full Composite (Mode 8 — USB Audio + MI_03, PowerScribe One recommended): maps mouse buttons to PowerMic Dictate/Tab/Sign/Transcribe, mirrors PowerScribe Recording LED to GPIO 15, and maps Button 8 to Open Web Config Mode (or tap RP2040 BOOTSEL button)',
+        'description': 'Nuance PowerMic II Full Composite (Mode 8 — USB Audio + MI_03, PowerScribe One recommended): maps mouse buttons to PowerMic Dictate/Tab/Sign/Transcribe, mirrors PowerScribe Recording LED to GPIO 15, and maps Button 8 to Open Web Config Mode (or configure anytime via Open via Serial)',
         'config': {
             "version": 18,
             "unmapped_passthrough_layers": [

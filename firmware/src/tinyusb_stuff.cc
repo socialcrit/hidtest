@@ -542,7 +542,7 @@ const uint8_t configuration_descriptor8[] = {
     TUD_HID_DESCRIPTOR(3, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 4, 10),
 
     // Interface 4 (MI_04): Strict Keyboard + Mouse HID (25 bytes -> TinyUSB hid_id 1)
-    TUD_HID_DESCRIPTOR(4, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(4, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
 
     // Interfaces 5-6 (MI_05): USB CDC Serial Config (66 bytes)
     TUD_CDC_DESCRIPTOR(5, 0, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
@@ -556,7 +556,7 @@ static_assert(sizeof(configuration_descriptor8) == MODE8_CONFIG_TOTAL_LEN, "conf
 const uint8_t configuration_descriptor9[] = {
     TUD_CONFIG_DESCRIPTOR(1, 4, 0, MODE9_CONFIG_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_HID_DESCRIPTOR(ITF_NUM_PEDAL, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_PEDAL, 8, 10),
-    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_NONE, 0, EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
     TUD_CDC_DESCRIPTOR(2, 0, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
 };
 static_assert(sizeof(configuration_descriptor9) == MODE9_CONFIG_TOTAL_LEN, "configuration_descriptor9 length mismatch");
@@ -819,7 +819,8 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
 
 void tud_hid_set_protocol_cb(uint8_t instance, uint8_t protocol) {
     printf("tud_hid_set_protocol_cb %d %d\n", instance, protocol);
-    if (instance == main_hid_itf(our_descriptor->idx, temp_config_override)) {
+    if ((instance == main_hid_itf(our_descriptor->idx, temp_config_override)) &&
+        has_boot_keyboard_protocol(our_descriptor->idx, temp_config_override)) {
         boot_protocol_keyboard = (protocol == HID_PROTOCOL_BOOT);
         boot_protocol_updated = true;
     }

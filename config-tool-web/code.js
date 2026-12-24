@@ -1029,7 +1029,7 @@ async function save_to_device(options = {}) {
                 if (descriptor_changed) {
                     const newMode = config['our_descriptor_number'];
                     if (newMode === 7 || newMode === 8 || newMode === 9) {
-                        display_info_notice('Configuration saved. Unplug and replug HID Remapper to apply Mode ' + newMode + '. After replugging, use "Open via Serial" for always-on configuration while keeping PowerScribe One compatibility (or tap BOOTSEL as a backup).');
+                        display_info_notice('Configuration saved. Unplug and replug HID Remapper to apply Mode ' + newMode + '. After replugging, use "Open via Serial" for always-on configuration while keeping PowerScribe One compatibility.');
                     } else {
                         display_info_notice('Configuration saved. Unplug and replug HID Remapper for the new Emulated Device Type to take effect.');
                     }

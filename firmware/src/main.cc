@@ -11,8 +11,6 @@
 #endif
 #include <hardware/flash.h>
 #include <hardware/gpio.h>
-#include <hardware/structs/ioqspi.h>
-#include <hardware/structs/sio.h>
 #include <hardware/sync.h>
 #include <pico/bootrom.h>
 #include <pico/mutex.h>
@@ -218,31 +216,6 @@ void reset_to_bootloader() {
     reset_usb_boot(0, 0);
 }
 
-static bool __no_inline_not_in_flash_func(get_bootsel_button)() {
-    const uint CS_PIN_INDEX = 1;
-    uint32_t flags = save_and_disable_interrupts();
-
-    hw_write_masked(&ioqspi_hw->io[CS_PIN_INDEX].ctrl,
-                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_VALUE_DISABLE << IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_LSB,
-                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_BITS);
-
-    for (volatile int i = 0; i < 1000; ++i) {
-    }
-
-#if PICO_RP2040
-    bool button_state = !(sio_hw->gpio_hi_in & (1u << 1));
-#else
-    bool button_state = !(sio_hw->gpio_hi_in & SIO_GPIO_HI_IN_QSPI_CSN_BITS);
-#endif
-
-    hw_write_masked(&ioqspi_hw->io[CS_PIN_INDEX].ctrl,
-                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_VALUE_NORMAL << IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_LSB,
-                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_BITS);
-
-    restore_interrupts(flags);
-    return button_state;
-}
-
 void pair_new_device() {
 }
 
@@ -332,21 +305,6 @@ int main() {
 #ifdef MCP4651_ENABLED
             mcp4651_write();
 #endif
-            if (supports_config_override(our_descriptor->idx) && !temp_config_override) {
-                static uint8_t bootsel_poll_div = 0;
-                static uint8_t bootsel_held_count = 0;
-                if (++bootsel_poll_div >= 50) {
-                    bootsel_poll_div = 0;
-                    if (get_bootsel_button()) {
-                        if (++bootsel_held_count >= 2) {
-                            temp_config_override_requested = true;
-                            bootsel_held_count = 0;
-                        }
-                    } else {
-                        bootsel_held_count = 0;
-                    }
-                }
-            }
         }
         if (temp_config_override_requested) {
             temp_config_override_requested = false;

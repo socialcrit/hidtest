@@ -70,6 +70,10 @@ inline uint8_t main_hid_itf(uint8_t idx, bool config_override) {
     return ((idx == 7) && !config_override) ? 0 : 1;
 }
 
+inline bool has_boot_keyboard_protocol(uint8_t idx, bool config_override) {
+    return config_override || (idx == 0) || (idx == 1) || (idx == 6) || (idx == 7);
+}
+
 typedef void (*device_connected_t)(uint16_t interface, uint16_t vid, uint16_t pid);
 typedef void (*device_disconnected_t)(uint8_t dev_addr);
 typedef void (*main_loop_task_t)();
